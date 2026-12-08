@@ -168,7 +168,7 @@ export function SignatureCanvas({
             type="text"
             value={signerName}
             onChange={(e) => setSignerName(e.target.value)}
-            placeholder="Contoh: Bpk. Mulyadi / Ahmad Zaki"
+            placeholder="Nama lengkap penanda tangan sesuai identitas"
             className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-1 focus:ring-teal-500 focus:border-teal-500"
           />
         </div>

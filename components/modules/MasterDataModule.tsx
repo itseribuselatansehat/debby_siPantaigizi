@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { DbStore } from '@/lib/db-store';
 import { formatRupiah } from '@/lib/date-utils';
+import { deriveSafeUsername, isValidEmail, safeString } from '@/lib/data-normalizer';
 import {
   DietType,
   MenuItem,
@@ -162,7 +163,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       role: 'PERAWAT',
       email: '',
       username: '',
-      password: 'password123',
+      password: '',
       phoneNumber: '',
       unitOrWard: 'Ruang Rawat Inap',
       providerId: '',
@@ -173,37 +174,60 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
 
   const handleOpenEditUser = (user: UserProfile) => {
     setEditingUser(user);
+    const cleanEmail = safeString(user.email);
     setUserFormData({
-      name: user.name,
-      nipOrNik: user.nipOrNik,
+      name: safeString(user.name),
+      nipOrNik: safeString(user.nipOrNik),
       role: user.role,
-      email: user.email,
-      username: user.username || user.email.split('@')[0],
-      password: user.password || '',
-      phoneNumber: user.phoneNumber || '',
-      unitOrWard: user.unitOrWard || '',
-      providerId: user.providerId || '',
+      email: cleanEmail,
+      username: deriveSafeUsername(user.username, cleanEmail, user.nipOrNik, user.name),
+      password: '',
+      phoneNumber: safeString(user.phoneNumber),
+      unitOrWard: safeString(user.unitOrWard),
+      providerId: safeString(user.providerId),
       status: user.status || 'ACTIVE',
     });
   };
 
   const handleSaveUser = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userFormData.name.trim() || !userFormData.email.trim()) {
-      showNotification('Nama dan Email pengguna wajib diisi', 'error');
+    const cleanName = safeString(userFormData.name);
+    const cleanNip = safeString(userFormData.nipOrNik);
+    const cleanEmail = safeString(userFormData.email).toLowerCase();
+    const cleanPassword = safeString(userFormData.password);
+    const cleanUsername = deriveSafeUsername(userFormData.username, cleanEmail, cleanNip, cleanName);
+
+    if (!cleanName || !cleanNip || !cleanEmail) {
+      showNotification('Nama lengkap, NIP/NIK, dan Email pengguna wajib diisi.', 'error');
+      return;
+    }
+
+    if (!isValidEmail(cleanEmail)) {
+      showNotification('Format alamat email tidak valid.', 'error');
+      return;
+    }
+
+    const needsPassword = userFormData.role === 'ADMIN' || userFormData.role === 'AHLI_GIZI';
+    if (!editingUser && needsPassword && cleanPassword.length < 6) {
+      showNotification('Akun Admin dan Ahli Gizi wajib memiliki kata sandi minimal 6 karakter.', 'error');
+      return;
+    }
+    if (editingUser && cleanPassword.length > 0 && cleanPassword.length < 6) {
+      showNotification('Kata sandi baru minimal harus 6 karakter.', 'error');
       return;
     }
 
     if (editingUser) {
       const res = db.updateUser(editingUser.id, {
-        name: userFormData.name,
-        nipOrNik: userFormData.nipOrNik,
+        name: cleanName,
+        nipOrNik: cleanNip,
         role: userFormData.role,
-        email: userFormData.email,
-        username: userFormData.username || userFormData.email.split('@')[0],
-        phoneNumber: userFormData.phoneNumber,
-        unitOrWard: userFormData.unitOrWard,
-        providerId: userFormData.role === 'PENYEDIA' ? userFormData.providerId : undefined,
+        email: cleanEmail,
+        username: cleanUsername,
+        ...(cleanPassword ? { password: cleanPassword } : {}),
+        phoneNumber: safeString(userFormData.phoneNumber),
+        unitOrWard: safeString(userFormData.unitOrWard),
+        providerId: userFormData.role === 'PENYEDIA' ? safeString(userFormData.providerId) || undefined : undefined,
         status: userFormData.status,
       });
       if (res.success) {
@@ -215,15 +239,15 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       }
     } else {
       const res = db.addUser({
-        name: userFormData.name,
-        nipOrNik: userFormData.nipOrNik,
+        name: cleanName,
+        nipOrNik: cleanNip,
         role: userFormData.role,
-        email: userFormData.email,
-        username: userFormData.username || userFormData.email.split('@')[0],
-        password: userFormData.password || 'password123',
-        phoneNumber: userFormData.phoneNumber,
-        unitOrWard: userFormData.unitOrWard,
-        providerId: userFormData.role === 'PENYEDIA' ? userFormData.providerId : undefined,
+        email: cleanEmail,
+        username: cleanUsername,
+        password: cleanPassword,
+        phoneNumber: safeString(userFormData.phoneNumber),
+        unitOrWard: safeString(userFormData.unitOrWard),
+        providerId: userFormData.role === 'PENYEDIA' ? safeString(userFormData.providerId) || undefined : undefined,
         status: userFormData.status,
       });
       if (res.success) {
@@ -261,9 +285,14 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
 
   const handleConfirmResetPassword = () => {
     if (!resettingUser) return;
-    const res = db.resetUserPassword(resettingUser.id, newGeneratedPassword);
+    const cleanPass = safeString(newGeneratedPassword);
+    if (cleanPass.length < 6) {
+      showNotification('Kata sandi baru minimal harus 6 karakter.', 'error');
+      return;
+    }
+    const res = db.resetUserPassword(resettingUser.id, cleanPass);
     if (res.success) {
-      showNotification(`Password untuk ${resettingUser.name} berhasil diubah menjadi: ${res.password}`);
+      showNotification(`Password untuk ${resettingUser.name} berhasil diubah dan disinkronkan.`);
       setResettingUser(null);
       refresh();
     } else {
@@ -577,13 +606,15 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
   };
 
   // Filtered Users
+  const q = safeString(searchQuery).toLowerCase();
   const filteredUsers = users.filter((u) => {
     const matchRole = roleFilter === 'ALL' || u.role === roleFilter;
     const matchQuery =
-      u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.nipOrNik.includes(searchQuery) ||
-      (u.unitOrWard && u.unitOrWard.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      safeString(u.name).toLowerCase().includes(q) ||
+      safeString(u.email).toLowerCase().includes(q) ||
+      safeString(u.nipOrNik).toLowerCase().includes(q) ||
+      safeString(u.unitOrWard).toLowerCase().includes(q);
     return matchRole && matchQuery;
   });
 
@@ -1197,7 +1228,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                   type="text"
                   value={userFormData.name}
                   onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
-                  placeholder="Contoh: dr. Farhan Pratama, Sp.A atau Ns. Ratna Wulandari, S.Kep"
+                  placeholder="Nama lengkap & gelar petugas sesuai data kepegawaian"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                   required
                 />
@@ -1247,7 +1278,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     type="email"
                     value={userFormData.email}
                     onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
-                    placeholder="email@puskesmas.id"
+                    placeholder="nama.petugas@instansi.go.id"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     required
                   />
@@ -1296,23 +1327,30 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                 </div>
               </div>
 
-              {!editingUser && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Password Awal Pengguna
-                  </label>
-                  <input
-                    type="text"
-                    value={userFormData.password}
-                    onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
-                    placeholder="password123"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    Default: password123 (Pengguna dapat mereset kapan saja)
-                  </p>
-                </div>
-              )}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {editingUser ? 'Ubah Password (Opsional)' : 'Password Akun'}
+                  {!editingUser && (userFormData.role === 'ADMIN' || userFormData.role === 'AHLI_GIZI') ? ' *' : ''}
+                </label>
+                <input
+                  type="text"
+                  value={userFormData.password}
+                  onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
+                  placeholder={
+                    editingUser
+                      ? 'Kosongkan jika tidak ingin mengubah password'
+                      : userFormData.role === 'ADMIN' || userFormData.role === 'AHLI_GIZI'
+                      ? 'Minimal 6 karakter (wajib untuk Admin / Ahli Gizi)'
+                      : 'Opsional (role operasional login langsung tanpa password)'
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono"
+                />
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  {editingUser
+                    ? 'Isi minimal 6 karakter hanya jika ingin mengganti kata sandi pengguna ini.'
+                    : 'Akun Admin & Ahli Gizi wajib memiliki password minimal 6 karakter yang disimpan di Spreadsheet.'}
+                </p>
+              </div>
 
               {userFormData.role === 'PENYEDIA' && (
                 <div>
@@ -1811,7 +1849,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     type="text"
                     value={providerFormData.contactPerson}
                     onChange={(e) => setProviderFormData({ ...providerFormData, contactPerson: e.target.value })}
-                    placeholder="Bpk. Mulyadi / Ibu Ratmi"
+                    placeholder="Nama penanggung jawab (PIC) rekanan"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     required
                   />

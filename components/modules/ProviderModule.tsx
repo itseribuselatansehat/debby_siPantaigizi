@@ -39,11 +39,18 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
+  const currentUser = db.getCurrentUser();
+  const activeProviderUser =
+    currentUser?.role === 'PENYEDIA'
+      ? currentUser
+      : db.getUsers().find((u) => u.role === 'PENYEDIA' && u.status !== 'INACTIVE');
+  const defaultCourierName = activeProviderUser?.name || '';
+
   // Shipping modal with category selection (Sarapan, Siang, Malam)
   const [showShipModal, setShowShipModal] = useState(false);
   const [shipCategory, setShipCategory] = useState<MealSchedule>('SIANG');
   const [shippedPortions, setShippedPortions] = useState(1);
-  const [courierName, setCourierName] = useState('Supriyanto (Kurir Katering)');
+  const [courierName, setCourierName] = useState(defaultCourierName);
   const [shippingNotes, setShippingNotes] = useState('Makanan dikemas dalam wadah termal food grade hangat');
 
   // Direct meal dispatch modal for active inpatients (still admitted, not discharged)
@@ -52,7 +59,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
   const [directSchedule, setDirectSchedule] = useState<MealSchedule>('SIANG');
   const [directPortion, setDirectPortion] = useState(1);
   const [directNotes, setDirectNotes] = useState('Disajikan hangat higienis sesuai preskripsi gizi');
-  const [directCourier, setDirectCourier] = useState('Supriyanto (Kurir Katering)');
+  const [directCourier, setDirectCourier] = useState(defaultCourierName);
 
   // Pasien yang berstatus belum dipulangkan oleh Ahli Gizi / DPJP
   const allPatients = db.getPatients();
@@ -77,7 +84,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
     setDirectSchedule(schedule);
     setDirectPortion(1);
     setDirectNotes(`Menu ${schedule} disiapkan dapur katering sesuai preskripsi gizi`);
-    setDirectCourier('Supriyanto (Kurir Katering)');
+    setDirectCourier(defaultCourierName);
     setShowDirectDispatchModal(true);
   };
 

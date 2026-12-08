@@ -324,38 +324,39 @@ function upsertUsers(ss, users) {
     sheet = ss.getSheetByName(SHEET_NAMES.USERS);
   }
 
-  const existingData = sheet.getDataRange().getValues();
-  const headers = existingData[0];
-  const idColIndex = headers.indexOf('id');
-  const existingMap = {};
-
-  for (let r = 1; r < existingData.length; r++) {
-    const idVal = existingData[r][idColIndex];
-    if (idVal) existingMap[idVal] = r + 1;
+  if (!Array.isArray(users) || users.length === 0) {
+    return;
   }
 
-  users.forEach(function(u) {
-    const rowValues = [
-      u.id || '',
-      u.name || '',
-      u.nipOrNik || '',
-      u.role || '',
-      u.email || '',
-      u.username || '',
-      u.password || '',
-      u.status || 'ACTIVE',
-      u.phoneNumber || '',
-      u.unitOrWard || '',
-      u.providerId || '',
-      new Date().toISOString()
-    ];
+  const headers = ['id', 'name', 'nipOrNik', 'role', 'email', 'username', 'password', 'status', 'phoneNumber', 'unitOrWard', 'providerId', 'updatedAt'];
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
 
-    if (existingMap[u.id]) {
-      sheet.getRange(existingMap[u.id], 1, 1, rowValues.length).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, Math.max(sheet.getLastColumn(), headers.length)).clearContent();
+  }
+
+  const nowIso = new Date().toISOString();
+  const rows = users.map(function(u) {
+    return [
+      String(u.id || ''),
+      String(u.name || ''),
+      String(u.nipOrNik || ''),
+      String(u.role || ''),
+      String(u.email || ''),
+      String(u.username || ''),
+      String(u.password || ''),
+      String(u.status || 'ACTIVE'),
+      String(u.phoneNumber || ''),
+      String(u.unitOrWard || ''),
+      String(u.providerId || ''),
+      nowIso
+    ];
   });
+
+  const targetRange = sheet.getRange(2, 1, rows.length, headers.length);
+  targetRange.setNumberFormat('@');
+  targetRange.setValues(rows);
 }
 
 /**
@@ -681,21 +682,41 @@ function getSheetData(ss, sheetName) {
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const rows = sheet.getDataRange().getValues();
-  const headers = rows[0];
+  const headers = rows[0].map(function(h) { return String(h || '').trim(); });
   const results = [];
+  const arrayFields = ['components', 'allowedTextures', 'foodAllergies', 'allergies', 'selectedSchedules'];
+  const dateOnlyFields = ['birthDate', 'admissionDate', 'dischargeDate', 'serviceDate', 'contractStart', 'contractEnd', 'activeFrom', 'activeUntil'];
+  const stringFields = ['id', 'nipOrNik', 'phoneNumber', 'phone', 'password', 'username', 'email', 'mrn', 'code', 'orderNumber', 'providerId'];
+
   for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    const hasAnyValue = row.some(function(cell) { return cell !== '' && cell !== null && cell !== undefined; });
+    if (!hasAnyValue) continue;
+
     const obj = {};
     for (let j = 0; j < headers.length; j++) {
-      let val = rows[i][j];
-      // Parse array fields if string with comma
-      if (headers[j] === 'components' || headers[j] === 'allowedTextures' || headers[j] === 'foodAllergies' || headers[j] === 'allergies') {
-        if (typeof val === 'string' && val.indexOf(',') > -1) {
-          val = val.split(',').map(function(s) { return s.trim(); });
-        } else if (typeof val === 'string' && val.trim().length > 0) {
-          val = [val.trim()];
+      const header = headers[j];
+      if (!header) continue;
+      let val = row[j];
+
+      if (val instanceof Date) {
+        if (dateOnlyFields.indexOf(header) > -1) {
+          val = Utilities.formatDate(val, 'Asia/Jakarta', 'yyyy-MM-dd');
+        } else {
+          val = val.toISOString();
         }
+      } else if (arrayFields.indexOf(header) > -1) {
+        const rawStr = String(val || '').trim();
+        if (!rawStr || rawStr === '-') {
+          val = [];
+        } else {
+          val = rawStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+        }
+      } else if (stringFields.indexOf(header) > -1) {
+        val = (val === null || val === undefined) ? '' : String(val).trim();
       }
-      obj[headers[j]] = val;
+
+      obj[header] = val;
     }
     results.push(obj);
   }

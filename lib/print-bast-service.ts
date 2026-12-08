@@ -633,8 +633,8 @@ export function printBastReceivingInNewTab(order: MealOrder, settings: AppSettin
               : `<span style="color:#94a3b8; font-style:italic;">(Tanda Tangan Tercatat Digital)</span>`
           }
         </div>
-        <div class="sig-name">${order.handoverProviderSignature?.signerName || order.courierName || 'Supriyanto'}</div>
-        <div class="sig-meta">CV Berkah Bahari Boga Mandiri<br/>Waktu: ${formatJakartaDateTime(order.handoverProviderSignature?.timestamp || order.shippedAt || new Date().toISOString())}</div>
+        <div class="sig-name">${order.handoverProviderSignature?.signerName || order.courierName || 'Petugas Kurir Penyedia'}</div>
+        <div class="sig-meta">${order.providerName || 'Penyedia Katering Rekanan'}<br/>Waktu: ${formatJakartaDateTime(order.handoverProviderSignature?.timestamp || order.shippedAt || new Date().toISOString())}</div>
       </div>
 
       <div class="signature-card">
@@ -646,14 +646,14 @@ export function printBastReceivingInNewTab(order: MealOrder, settings: AppSettin
               : `<span style="color:#94a3b8; font-style:italic;">(Tanda Tangan Tercatat Digital)</span>`
           }
         </div>
-        <div class="sig-name">${order.handoverWaiterSignature?.signerName || order.receivedByWaiterName || 'Ahmad Zaki'}</div>
+        <div class="sig-name">${order.handoverWaiterSignature?.signerName || order.receivedByWaiterName || 'Petugas PJLP Pramusaji'}</div>
         <div class="sig-meta">Petugas Distribusi Gizi Puskesmas<br/>Waktu: ${formatJakartaDateTime(order.handoverWaiterSignature?.timestamp || order.receivedAt || new Date().toISOString())}</div>
       </div>
     </div>
 
     <div style="margin-top: 18px; text-align: center; font-size: 10.5px;">
       <div style="color: #475569; margin-bottom: 30px;">Mengetahui &amp; Memverifikasi:</div>
-      <div style="font-weight: 700; text-decoration: underline;">${order.reviewedByName || 'Siti Rahmawati, S.Tr.Gz, RD'}</div>
+      <div style="font-weight: 700; text-decoration: underline;">${order.reviewedByName || 'Ahli Gizi Puskesmas'}</div>
       <div style="font-size: 9.5px; color: #64748b;">Ahli Gizi / Nutrisionis Puskesmas Kepulauan Seribu Selatan</div>
     </div>
 
@@ -789,7 +789,7 @@ export function printPatientDeliveryInNewTab(order: MealOrder, settings: AppSett
               : `<span style="color:#94a3b8; font-style:italic;">(Tanda Tangan Tercatat Digital)</span>`
           }
         </div>
-        <div class="sig-name">${order.receivedByWaiterName || 'Ahmad Zaki'}</div>
+        <div class="sig-name">${order.receivedByWaiterName || 'Petugas PJLP Pramusaji'}</div>
         <div class="sig-meta">PJLP Pramusaji Puskesmas<br/>Waktu: ${formatJakartaDateTime(order.deliveredToPatientAt || new Date().toISOString())}</div>
       </div>
 
@@ -1040,19 +1040,19 @@ export function printPatientMealHistoryInNewTab(
       <div class="signature-card">
         <div class="sig-role">PETUGAS RAWAT INAP / PERAWAT BANGSAL<br/>Mengetahui Riwayat Rawat</div>
         <div class="sig-image-box">
-          <span style="color:#0f766e; font-style:italic; font-size: 14px; font-family: cursive;">${patient.attendingNurseName || 'Ns. Ratna Wulandari, S.Kep'}</span>
+          <span style="color:#0f766e; font-style:italic; font-size: 14px; font-family: cursive;">${patient.attendingNurseName || 'Perawat Penanggung Jawab'}</span>
         </div>
-        <div class="sig-name">${patient.attendingNurseName || 'Ns. Ratna Wulandari, S.Kep'}</div>
-        <div class="sig-meta">Perawat Penanggung Jawab Rawat Inap<br/>NIP: 199307182019032004</div>
+        <div class="sig-name">${patient.attendingNurseName || 'Perawat Penanggung Jawab'}</div>
+        <div class="sig-meta">Perawat Penanggung Jawab Rawat Inap</div>
       </div>
 
       <div class="signature-card">
         <div class="sig-role">AHLI GIZI PUSKESMAS (NUTRISIONIS)<br/>Verifikator Pelayanan Gizi &amp; Tagihan</div>
         <div class="sig-image-box">
-          <span style="color:#0f766e; font-style:italic; font-size: 14px; font-family: cursive;">Siti Rahmawati, S.Tr.Gz, RD</span>
+          <span style="color:#0f766e; font-style:italic; font-size: 14px; font-family: cursive;">Ahli Gizi Puskesmas</span>
         </div>
-        <div class="sig-name">Siti Rahmawati, S.Tr.Gz, RD</div>
-        <div class="sig-meta">Nutrisionis / Dietisien Puskesmas<br/>NIP: 199109232015032002</div>
+        <div class="sig-name">Petugas Ahli Gizi Puskesmas</div>
+        <div class="sig-meta">Nutrisionis / Dietisien Puskesmas</div>
       </div>
     </div>
 

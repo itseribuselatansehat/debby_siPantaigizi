@@ -720,8 +720,19 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
             <p>Kepulauan Seribu, {formatJakartaDate(new Date())}</p>
             <p className="font-semibold">Penanggung Jawab Instalasi Gizi</p>
             <div className="h-16"></div>
-            <p className="font-bold underline">Siti Rahmawati, S.Tr.Gz, RD</p>
-            <p className="text-[11px]">NIP. 199109232015032002</p>
+            {(() => {
+              const current = db.getCurrentUser();
+              const giziSigner =
+                current?.role === 'AHLI_GIZI'
+                  ? current
+                  : db.getUsers().find((u) => u.role === 'AHLI_GIZI' && u.status !== 'INACTIVE');
+              return (
+                <>
+                  <p className="font-bold underline">{giziSigner?.name || 'Petugas Ahli Gizi Puskesmas'}</p>
+                  <p className="text-[11px]">NIP. {giziSigner?.nipOrNik || '-'}</p>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>

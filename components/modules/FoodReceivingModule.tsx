@@ -687,7 +687,7 @@ export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingMod
                     <SignatureCanvas
                       title="Tanda Tangan Petugas Penyedia (Katering)"
                       subtitle="Petugas pengantar makanan dari pihak penyedia rekanan"
-                      defaultSignerName={selectedOrder.courierName || 'Supriyanto (CV Berkah Bahari)'}
+                      defaultSignerName={selectedOrder.courierName || ''}
                       defaultRole="Petugas Pengantar / Kurir Penyedia"
                       onSave={(sig) => {
                         setProviderSignature(sig);
@@ -926,7 +926,7 @@ export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingMod
                         />
                       ) : (
                         <div className="text-center text-teal-800 font-script italic text-base">
-                          {orderForPrintBast.courierName || 'Supriyanto'}
+                          {orderForPrintBast.courierName || 'Petugas Kurir Katering'}
                         </div>
                       )}
                     </div>

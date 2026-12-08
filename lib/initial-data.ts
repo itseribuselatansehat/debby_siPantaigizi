@@ -34,81 +34,19 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
   ],
 };
 
-export const INITIAL_USERS: UserProfile[] = [
-  {
-    id: 'USR-ADMIN-01',
-    name: 'drg. Hendra Setiawan',
-    nipOrNik: '198205142008011003',
-    role: 'ADMIN',
-    email: 'admin.gizi@puskesmas.id',
-    username: 'admin',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081234567890',
-    unitOrWard: 'Subbag Tata Usaha & IT',
-  },
-  {
-    id: 'USR-DOC-01',
-    name: 'dr. Farhan Pratama',
-    nipOrNik: '198904122014021001',
-    role: 'DOKTER',
-    email: 'dokter@puskesmas.id',
-    username: 'dokter',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081398765432',
-    unitOrWard: 'Pelayanan Rawat Inap & IGD',
-  },
-  {
-    id: 'USR-NURSE-01',
-    name: 'Ns. Ratna Wulandari, S.Kep',
-    nipOrNik: '199307182019032004',
-    role: 'PERAWAT',
-    email: 'perawat@puskesmas.id',
-    username: 'perawat',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081512345678',
-    unitOrWard: 'Ruang Rawat Inap',
-  },
-  {
-    id: 'USR-NUTR-01',
-    name: 'Siti Rahmawati, S.Tr.Gz, RD',
-    nipOrNik: '199109232015032002',
-    role: 'AHLI_GIZI',
-    email: 'ahligizi@puskesmas.id',
-    username: 'ahligizi',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081287654321',
-    unitOrWard: 'Instalasi Gizi & Dietetika',
-  },
-  {
-    id: 'USR-PROV-01',
-    name: 'Mulyadi (CV Berkah Bahari)',
-    nipOrNik: '3171052408800002',
-    role: 'PENYEDIA',
-    email: 'penyedia@puskesmas.id',
-    username: 'penyedia',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081809123456',
-    providerId: 'PROV-01',
-    unitOrWard: 'Katering Rekanan Gizi',
-  },
-  {
-    id: 'USR-WAITER-01',
-    name: 'Ahmad Zaki (PJLP Pramusaji)',
-    nipOrNik: '3171051509960001',
-    role: 'PJLP_PRAMUSAJI',
-    email: 'pramusaji@puskesmas.id',
-    username: 'pramusaji',
-    password: 'password123',
-    status: 'ACTIVE',
-    phoneNumber: '081912348765',
-    unitOrWard: 'Distribusi Makanan Pasien',
-  },
-];
+export const UNAUTHENTICATED_SESSION_USER: UserProfile = {
+  id: 'GUEST-SESSION',
+  name: 'Belum Masuk (Pilih Akun Spreadsheet)',
+  nipOrNik: '-',
+  role: 'PERAWAT',
+  email: '',
+  username: '',
+  status: 'ACTIVE',
+  unitOrWard: 'Portal Login SI PANTAI GIZI',
+};
+
+// Daftar akun pengguna selalu bersumber dari database real Google Spreadsheet / server, tanpa akun dummy bawaan.
+export const INITIAL_USERS: UserProfile[] = [];
 
 export const INITIAL_ROOMS = [
   // 1. Ruang Rawat Inap Lt. 1

@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { MealOrder, Patient, MenuItem } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { safeString } from '@/lib/data-normalizer';
 import {
   calculateAgeAtDate,
   formatJakartaDate,
@@ -156,12 +157,14 @@ export function OrderMealModule({
     onOrderUpdated();
   };
 
+  const q = safeString(searchQuery).toLowerCase();
   const filteredOrders = orders.filter((o) => {
     const matchesSearch =
-      o.orderNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.patientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.patientMrn.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.room.toLowerCase().includes(searchQuery.toLowerCase());
+      !q ||
+      safeString(o.orderNumber).toLowerCase().includes(q) ||
+      safeString(o.patientName).toLowerCase().includes(q) ||
+      safeString(o.patientMrn).toLowerCase().includes(q) ||
+      safeString(o.room).toLowerCase().includes(q);
 
     const matchesStatus = filterStatus === 'ALL' || o.status === filterStatus;
     return matchesSearch && matchesStatus;

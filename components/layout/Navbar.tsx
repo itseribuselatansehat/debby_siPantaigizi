@@ -51,9 +51,13 @@ export function Navbar({
   const allUsers = db.getUsers();
   const settings = db.getSettings();
 
-  // Hanya pengguna pelaksana (Dokter, Perawat, Penyedia, Pramusaji) yang tampil di switcher cepat
-  const quickUsers = allUsers.filter((u) => u.role !== 'ADMIN' && u.role !== 'AHLI_GIZI');
-  const privilegedUsers = allUsers.filter((u) => u.role === 'ADMIN' || u.role === 'AHLI_GIZI');
+  // Hanya pengguna pelaksana aktif (Dokter, Perawat, Penyedia, Pramusaji) yang tampil di switcher cepat
+  const quickUsers = allUsers.filter(
+    (u) => u.role !== 'ADMIN' && u.role !== 'AHLI_GIZI' && u.status !== 'INACTIVE'
+  );
+  const privilegedUsers = allUsers.filter(
+    (u) => (u.role === 'ADMIN' || u.role === 'AHLI_GIZI') && u.status !== 'INACTIVE'
+  );
 
   const handleSelectRole = (user: UserProfile) => {
     db.setCurrentUser(user);
@@ -71,9 +75,13 @@ export function Navbar({
       setAuthError('Silakan pilih akun petugas.');
       return;
     }
-    const expected = selectedTargetUser.password || 'password123';
-    if (authPassword !== expected) {
-      setAuthError('Kata sandi yang Anda masukkan tidak sesuai.');
+    const expected = String(selectedTargetUser.password ?? '').trim();
+    if (!expected) {
+      setAuthError('Kata sandi akun ini belum diatur di Google Spreadsheet.');
+      return;
+    }
+    if (authPassword !== expected && authPassword.trim() !== expected) {
+      setAuthError('Kata sandi yang Anda masukkan tidak sesuai dengan data database.');
       return;
     }
     handleSelectRole(selectedTargetUser);
@@ -300,7 +308,7 @@ export function Navbar({
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-teal-600 bg-white shadow-sm text-left transition-all"
             >
               <div className="w-7 h-7 rounded-full bg-teal-100 text-teal-800 flex items-center justify-center font-bold text-xs">
-                {currentUser.name.charAt(0)}
+                {(currentUser.name || 'P').charAt(0).toUpperCase()}
               </div>
               <div className="hidden sm:block text-left">
                 <p className="text-xs font-semibold text-slate-900 leading-tight truncate max-w-[130px]">
@@ -402,6 +410,7 @@ export function Navbar({
                     type="button"
                     onClick={() => {
                       setShowRoleDropdown(false);
+                      db.logout();
                       onOpenLanding();
                     }}
                     className="w-full py-2 px-3 rounded-xl text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-200 flex items-center justify-center gap-1.5 transition mt-1.5"
@@ -485,7 +494,7 @@ export function Navbar({
                   <label className="block text-xs font-bold text-slate-800">
                     Kata Sandi Petugas
                   </label>
-                  <span className="text-[10px] text-slate-400">Default: password123</span>
+                  <span className="text-[10px] text-slate-400">Sesuai Spreadsheet</span>
                 </div>
                 <div className="relative">
                   <input

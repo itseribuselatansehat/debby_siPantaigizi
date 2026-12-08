@@ -151,8 +151,8 @@ export default function HomePage() {
     }
   };
 
-  // If user requested Landing Page / not logged in yet, render LandingPage
-  if (showLanding) {
+  // If user requested Landing Page / not authenticated yet, render LandingPage
+  if (showLanding || !db.isAuthenticated()) {
     return (
       <>
         <OfflineIndicator />

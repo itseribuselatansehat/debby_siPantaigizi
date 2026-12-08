@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import { MealOrder } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { safeString } from '@/lib/data-normalizer';
 import { formatJakartaDate, formatRupiah } from '@/lib/date-utils';
 import {
   Receipt,
@@ -97,12 +98,14 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
   const billableOrders = orders.filter((o) => {
     if (o.status === 'CANCELLED' || o.status === 'REJECTED') return false;
     const isServiceInMonth = filterMonth === 'ALL' || o.serviceDate.startsWith(filterMonth);
+    const q = safeString(searchQuery).toLowerCase();
     const matchesSearch =
-      o.orderNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.patientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.menuName && o.menuName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (o.dietTypeName && o.dietTypeName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (o.providerName && o.providerName.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      safeString(o.orderNumber).toLowerCase().includes(q) ||
+      safeString(o.patientName).toLowerCase().includes(q) ||
+      safeString(o.menuName).toLowerCase().includes(q) ||
+      safeString(o.dietTypeName).toLowerCase().includes(q) ||
+      safeString(o.providerName).toLowerCase().includes(q);
 
     const matchesStatus =
       filterStatus === 'ALL'
@@ -759,8 +762,18 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
             <p>Kepulauan Seribu, {formatJakartaDate(new Date())}</p>
             <p className="font-semibold">Petugas Verifikasi Tagihan / Ahli Gizi</p>
             <div className="h-16"></div>
-            <p className="font-bold underline">Siti Rahmawati, S.Tr.Gz, RD</p>
-            <p className="text-[11px]">NIP. 199109232015032002</p>
+            {(() => {
+              const giziSigner =
+                currentUser?.role === 'AHLI_GIZI'
+                  ? currentUser
+                  : db.getUsers().find((u) => u.role === 'AHLI_GIZI' && u.status !== 'INACTIVE');
+              return (
+                <>
+                  <p className="font-bold underline">{giziSigner?.name || 'Petugas Ahli Gizi Puskesmas'}</p>
+                  <p className="text-[11px]">NIP. {giziSigner?.nipOrNik || '-'}</p>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>

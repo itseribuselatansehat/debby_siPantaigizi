@@ -26,10 +26,47 @@ import {
   INITIAL_PROVIDERS,
   INITIAL_ROOMS,
   INITIAL_USERS,
+  UNAUTHENTICATED_SESSION_USER,
 } from './initial-data';
 import { calculateAgeAtDate, getTodayISODateJakarta } from './date-utils';
+import {
+  deriveSafeUsername,
+  isValidEmail,
+  isValidGasWebAppUrl,
+  normalizeDietRecord,
+  normalizeMenuRecord,
+  normalizeOrderRecord,
+  normalizePatientRecord,
+  normalizeProviderRecord,
+  normalizeRoomRecord,
+  normalizeUserProfile,
+  normalizeUserRole,
+  normalizeUserStatus,
+  normalizeUsersList,
+  safeString,
+} from './data-normalizer';
 
 const STORAGE_KEY_PREFIX = 'SI_PANTAI_GIZI_';
+
+const LEGACY_DUMMY_IDS = new Set([
+  'USR-ADMIN-01',
+  'USR-DOC-01',
+  'USR-NURSE-01',
+  'USR-NUTR-01',
+  'USR-PROV-01',
+  'USR-WAITER-01',
+]);
+
+function filterLegacyDummyUsers(users: UserProfile[]): UserProfile[] {
+  return users.filter(
+    (u) =>
+      !(
+        LEGACY_DUMMY_IDS.has(u.id) &&
+        u.email.toLowerCase().endsWith('@puskesmas.id') &&
+        u.password === 'password123'
+      )
+  );
+}
 
 interface DatabaseState {
   users: UserProfile[];
@@ -52,6 +89,8 @@ export class DbStore {
   private autoSyncIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private isAutoSyncActive: boolean = true;
   private isSyncingWithGas: boolean = false;
+  private isHydrated: boolean = false;
+  private hasPendingChanges: boolean = false;
   private lastAutoSyncStatus: { success: boolean; message: string; timestamp: string } | null = null;
 
   private constructor() {
@@ -68,7 +107,7 @@ export class DbStore {
   private loadInitialState(): DatabaseState {
     return {
       users: INITIAL_USERS,
-      currentUser: INITIAL_USERS[3], // Default to Ahli Gizi for richest initial view
+      currentUser: UNAUTHENTICATED_SESSION_USER,
       patients: INITIAL_PATIENTS,
       rooms: INITIAL_ROOMS,
       dietTypes: INITIAL_DIET_TYPES,
@@ -80,66 +119,90 @@ export class DbStore {
     };
   }
 
+  public getIsHydrated(): boolean {
+    return this.isHydrated;
+  }
+
+  public isAuthenticated(): boolean {
+    return Boolean(this.state.currentUser && this.state.currentUser.id !== UNAUTHENTICATED_SESSION_USER.id);
+  }
+
+  private applyDatabaseSnapshot(db: any) {
+    if (!db || typeof db !== 'object') return;
+
+    if (Array.isArray(db.users)) {
+      this.state.users = filterLegacyDummyUsers(normalizeUsersList(db.users));
+    }
+    if (Array.isArray(db.patients)) {
+      this.state.patients = db.patients.map(normalizePatientRecord).filter(Boolean) as Patient[];
+    }
+    if (Array.isArray(db.orders)) {
+      this.state.orders = db.orders.map(normalizeOrderRecord).filter(Boolean) as MealOrder[];
+    }
+    if (Array.isArray(db.rooms) && db.rooms.length > 0) {
+      this.state.rooms = db.rooms.map(normalizeRoomRecord).filter(Boolean) as typeof INITIAL_ROOMS;
+    }
+    if (Array.isArray(db.menus) && db.menus.length > 0) {
+      this.state.menus = db.menus.map(normalizeMenuRecord).filter(Boolean) as MenuItem[];
+    }
+    if (Array.isArray(db.dietTypes) && db.dietTypes.length > 0) {
+      this.state.dietTypes = db.dietTypes.map(normalizeDietRecord).filter(Boolean) as DietType[];
+    }
+    if (Array.isArray(db.providers) && db.providers.length > 0) {
+      this.state.providers = db.providers.map(normalizeProviderRecord).filter(Boolean) as Provider[];
+    }
+    if (Array.isArray(db.auditLogs)) {
+      this.state.auditLogs = db.auditLogs;
+    }
+    if (db.settings && typeof db.settings === 'object') {
+      this.state.settings = {
+        ...INITIAL_APP_SETTINGS,
+        ...this.state.settings,
+        ...db.settings,
+      };
+    }
+  }
+
+  private restoreCurrentUserFromStorage() {
+    if (typeof window === 'undefined') return;
+    const storedCurrentUser = localStorage.getItem(`${STORAGE_KEY_PREFIX}currentUser`);
+    if (storedCurrentUser) {
+      try {
+        const parsed = JSON.parse(storedCurrentUser);
+        const parsedEmail = safeString(parsed?.email).toLowerCase();
+        const parsedUsername = safeString(parsed?.username).toLowerCase();
+        const match = this.state.users.find(
+          (u) =>
+            u.id === parsed?.id ||
+            (parsedEmail && u.email.toLowerCase() === parsedEmail) ||
+            (parsedUsername && (u.username || '').toLowerCase() === parsedUsername)
+        );
+        if (match && match.status !== 'INACTIVE') {
+          this.state.currentUser = match;
+          return;
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+    this.state.currentUser = UNAUTHENTICATED_SESSION_USER;
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}currentUser`);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}session_active`);
+  }
+
   public async hydrateFromLocalStorage(): Promise<void> {
     if (typeof window === 'undefined') return;
 
     try {
-      // 1. Ambil database global server terlebih dahulu!
-      // Ini memastikan saat ganti browser, incognito, atau perangkat lain,
-      // seluruh data pengguna, pasien, pesanan, dan pengaturan langsung tampil identik dari database!
+      // 1. Selalu tarik dari API database server & Google Spreadsheet (?sync=true) saat aplikasi dibuka
       try {
-        const res = await fetch('/api/database');
+        const res = await fetch('/api/database?sync=true', { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
           if (json?.success && json?.database && typeof json.database === 'object') {
-            const db = json.database;
-            if (Array.isArray(db.users) && db.users.length > 0) {
-              this.state.users = db.users;
-            }
-            if (Array.isArray(db.patients)) {
-              this.state.patients = db.patients;
-            }
-            if (Array.isArray(db.orders)) {
-              this.state.orders = db.orders;
-            }
-            if (Array.isArray(db.rooms) && db.rooms.length > 0) {
-              this.state.rooms = db.rooms;
-            }
-            if (Array.isArray(db.menus) && db.menus.length > 0) {
-              this.state.menus = db.menus;
-            }
-            if (Array.isArray(db.dietTypes) && db.dietTypes.length > 0) {
-              this.state.dietTypes = db.dietTypes;
-            }
-            if (Array.isArray(db.providers) && db.providers.length > 0) {
-              this.state.providers = db.providers;
-            }
-            if (Array.isArray(db.auditLogs)) {
-              this.state.auditLogs = db.auditLogs;
-            }
-            if (db.settings && typeof db.settings === 'object') {
-              this.state.settings = {
-                ...INITIAL_APP_SETTINGS,
-                ...this.state.settings,
-                ...db.settings,
-              };
-            }
-
-            // Restore login user session
-            const storedCurrentUser = localStorage.getItem(`${STORAGE_KEY_PREFIX}currentUser`);
-            if (storedCurrentUser) {
-              try {
-                const parsed = JSON.parse(storedCurrentUser);
-                const match = this.state.users.find((u) => u.id === parsed.id || u.email === parsed.email);
-                if (match) this.state.currentUser = match;
-              } catch {
-                // ignore
-              }
-            } else if (this.state.users.length > 0) {
-              const defaultUser = this.state.users.find((u) => u.role === 'AHLI_GIZI') || this.state.users[0];
-              this.state.currentUser = defaultUser;
-            }
-
+            this.applyDatabaseSnapshot(json.database);
+            this.restoreCurrentUserFromStorage();
+            this.isHydrated = true;
             this.syncToLocalStorageOnly();
             this.notify();
             this.startAutoSyncLoop(3000);
@@ -150,11 +213,10 @@ export class DbStore {
         console.warn('Gagal memuat database global server, beralih ke cache lokal:', serverErr);
       }
 
-      // 2. Fallback offline cache di LocalStorage
+      // 2. Fallback offline cache di LocalStorage (tetap dinormalisasi & dibersihkan dari akun dummy lama)
       const storedOrders = localStorage.getItem(`${STORAGE_KEY_PREFIX}orders`);
       const storedPatients = localStorage.getItem(`${STORAGE_KEY_PREFIX}patients`);
       const storedUsers = localStorage.getItem(`${STORAGE_KEY_PREFIX}users`);
-      const storedCurrentUser = localStorage.getItem(`${STORAGE_KEY_PREFIX}currentUser`);
       const storedMenus = localStorage.getItem(`${STORAGE_KEY_PREFIX}menus`);
       const storedDietTypes = localStorage.getItem(`${STORAGE_KEY_PREFIX}dietTypes`);
       const storedProviders = localStorage.getItem(`${STORAGE_KEY_PREFIX}providers`);
@@ -162,44 +224,48 @@ export class DbStore {
       const storedSettings = localStorage.getItem(`${STORAGE_KEY_PREFIX}settings`);
       const storedRooms = localStorage.getItem(`${STORAGE_KEY_PREFIX}rooms`);
 
-      if (
-        storedOrders ||
-        storedPatients ||
-        storedUsers ||
-        storedCurrentUser ||
-        storedMenus ||
-        storedDietTypes ||
-        storedProviders ||
-        storedAuditLogs ||
-        storedSettings ||
-        storedRooms
-      ) {
-        let users = storedUsers ? JSON.parse(storedUsers) : INITIAL_USERS;
-        const currentUser = storedCurrentUser ? JSON.parse(storedCurrentUser) : INITIAL_USERS[3];
-        const parsedSettings = storedSettings ? JSON.parse(storedSettings) : this.state.settings;
-        let loadedRooms = storedRooms ? JSON.parse(storedRooms) : INITIAL_ROOMS;
+      const parsedUsers = storedUsers
+        ? filterLegacyDummyUsers(normalizeUsersList(JSON.parse(storedUsers)))
+        : [];
+      const parsedSettings = storedSettings ? JSON.parse(storedSettings) : this.state.settings;
 
-        this.state = {
-          users,
-          currentUser,
-          patients: storedPatients ? JSON.parse(storedPatients) : [],
-          rooms: loadedRooms,
-          dietTypes: storedDietTypes ? JSON.parse(storedDietTypes) : INITIAL_DIET_TYPES,
-          menus: storedMenus ? JSON.parse(storedMenus) : INITIAL_MENUS,
-          providers: storedProviders ? JSON.parse(storedProviders) : INITIAL_PROVIDERS,
-          orders: storedOrders ? JSON.parse(storedOrders) : [],
-          auditLogs: storedAuditLogs ? JSON.parse(storedAuditLogs) : [],
-          settings: {
-            ...INITIAL_APP_SETTINGS,
-            ...this.state.settings,
-            ...parsedSettings,
-          },
-        };
-        this.notify();
-      }
+      this.state = {
+        users: parsedUsers,
+        currentUser: UNAUTHENTICATED_SESSION_USER,
+        patients: storedPatients
+          ? (JSON.parse(storedPatients).map(normalizePatientRecord).filter(Boolean) as Patient[])
+          : [],
+        rooms: storedRooms
+          ? (JSON.parse(storedRooms).map(normalizeRoomRecord).filter(Boolean) as typeof INITIAL_ROOMS)
+          : INITIAL_ROOMS,
+        dietTypes: storedDietTypes
+          ? (JSON.parse(storedDietTypes).map(normalizeDietRecord).filter(Boolean) as DietType[])
+          : INITIAL_DIET_TYPES,
+        menus: storedMenus
+          ? (JSON.parse(storedMenus).map(normalizeMenuRecord).filter(Boolean) as MenuItem[])
+          : INITIAL_MENUS,
+        providers: storedProviders
+          ? (JSON.parse(storedProviders).map(normalizeProviderRecord).filter(Boolean) as Provider[])
+          : INITIAL_PROVIDERS,
+        orders: storedOrders
+          ? (JSON.parse(storedOrders).map(normalizeOrderRecord).filter(Boolean) as MealOrder[])
+          : [],
+        auditLogs: storedAuditLogs ? JSON.parse(storedAuditLogs) : [],
+        settings: {
+          ...INITIAL_APP_SETTINGS,
+          ...this.state.settings,
+          ...parsedSettings,
+        },
+      };
+
+      this.restoreCurrentUserFromStorage();
+      this.isHydrated = true;
+      this.syncToLocalStorageOnly();
+      this.notify();
       this.startAutoSyncLoop(3000);
     } catch {
-      // keep baseline state if parsing fails
+      this.isHydrated = true;
+      this.notify();
     }
   }
 
@@ -223,6 +289,7 @@ export class DbStore {
 
   private saveState() {
     if (typeof window === 'undefined') return;
+    this.hasPendingChanges = true;
     this.syncToLocalStorageOnly();
     this.notify();
 
@@ -230,7 +297,7 @@ export class DbStore {
     this.saveToServerDatabase();
 
     // 2. Auto-sync ke Google Spreadsheet melalui Google Apps Script Web App
-    this.triggerBackgroundGasSync();
+    this.triggerBackgroundGasSync(false);
   }
 
   private saveToServerDatabase() {
@@ -251,8 +318,8 @@ export class DbStore {
       fetch('/api/database', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ database: payload, syncWithGas: true }),
-      }).catch((e) => {
+        body: JSON.stringify({ database: payload, syncWithGas: false }),
+      }).catch(() => {
         // network / offline fallback
       });
     } catch {
@@ -269,7 +336,9 @@ export class DbStore {
     this.isAutoSyncActive = active;
     if (active) {
       this.startAutoSyncLoop(3000);
-      this.triggerBackgroundGasSync(true);
+      if (this.hasPendingChanges) {
+        this.triggerBackgroundGasSync(true);
+      }
     }
     this.notify();
   }
@@ -286,7 +355,12 @@ export class DbStore {
     }
 
     this.autoSyncIntervalTimer = setInterval(() => {
-      if (this.isAutoSyncActive && this.state.settings.gasWebAppUrl && !this.isSyncingWithGas) {
+      if (
+        this.isAutoSyncActive &&
+        this.hasPendingChanges &&
+        isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
+        !this.isSyncingWithGas
+      ) {
         this.triggerBackgroundGasSync(false);
       }
     }, intervalMs);
@@ -294,8 +368,8 @@ export class DbStore {
 
   public triggerBackgroundGasSync(immediate = false) {
     if (typeof window === 'undefined') return;
-    const gasUrl = this.state.settings.gasWebAppUrl;
-    if (!gasUrl || typeof gasUrl !== 'string' || !gasUrl.startsWith('https://script.google.com/macros/s/')) {
+    const gasUrl = safeString(this.state.settings.gasWebAppUrl);
+    if (!isValidGasWebAppUrl(gasUrl)) {
       return;
     }
 
@@ -323,7 +397,7 @@ export class DbStore {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            gasWebAppUrl: gasUrl.trim(),
+            gasWebAppUrl: gasUrl,
             action: 'syncAll',
             payload,
           }),
@@ -332,6 +406,7 @@ export class DbStore {
         if (response.ok) {
           const nowIso = new Date().toISOString();
           this.state.settings.lastGasSyncAt = nowIso;
+          this.hasPendingChanges = false;
           this.lastAutoSyncStatus = {
             success: true,
             message: 'Tersinkronisasi otomatis ke Google Spreadsheet (Users, Patients, Orders, Master Data)',
@@ -358,20 +433,31 @@ export class DbStore {
   }
 
   public triggerManualSyncToGas() {
+    this.hasPendingChanges = true;
     this.triggerBackgroundGasSync(true);
   }
 
   /**
    * Tarik seluruh data real dari Google Spreadsheet sekarang
    */
-  public async pullLiveDatabaseFromGas(): Promise<{ success: boolean; message: string; data?: any }> {
+  public async pullLiveDatabaseFromGas(overrideGasUrl?: string): Promise<{ success: boolean; message: string; data?: any }> {
     if (typeof window === 'undefined') return { success: false, message: 'Window undefined' };
-    const gasUrl = this.state.settings.gasWebAppUrl;
-    if (!gasUrl) {
-      return { success: false, message: 'URL Web App Google Apps Script belum dikonfigurasi di Pengaturan.' };
+    const gasUrl = safeString(overrideGasUrl || this.state.settings.gasWebAppUrl);
+    if (!isValidGasWebAppUrl(gasUrl)) {
+      return {
+        success: false,
+        message: 'URL Web App Google Apps Script belum diisi atau formatnya tidak valid (harus diawali https://script.google.com/macros/s/...).',
+      };
     }
 
     try {
+      if (overrideGasUrl) {
+        this.state.settings = {
+          ...this.state.settings,
+          gasWebAppUrl: gasUrl,
+        };
+      }
+
       const res = await fetch('/api/database', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -380,20 +466,16 @@ export class DbStore {
 
       const json = await res.json();
       if (json.success && json.database) {
-        const db = json.database;
-        if (Array.isArray(db.users) && db.users.length > 0) this.state.users = db.users;
-        if (Array.isArray(db.patients)) this.state.patients = db.patients;
-        if (Array.isArray(db.orders)) this.state.orders = db.orders;
-        if (Array.isArray(db.menus) && db.menus.length > 0) this.state.menus = db.menus;
-        if (Array.isArray(db.rooms) && db.rooms.length > 0) this.state.rooms = db.rooms;
-        if (Array.isArray(db.dietTypes) && db.dietTypes.length > 0) this.state.dietTypes = db.dietTypes;
-        if (Array.isArray(db.providers) && db.providers.length > 0) this.state.providers = db.providers;
-        if (Array.isArray(db.auditLogs)) this.state.auditLogs = db.auditLogs;
-        if (db.settings) this.state.settings = { ...this.state.settings, ...db.settings };
-
+        this.applyDatabaseSnapshot(json.database);
+        this.restoreCurrentUserFromStorage();
+        this.hasPendingChanges = false;
         this.syncToLocalStorageOnly();
         this.notify();
-        return { success: true, message: 'Berhasil menarik seluruh data real dari Google Spreadsheet!' };
+        return {
+          success: true,
+          message: json.message || `Berhasil menarik ${this.state.users.length} akun pengguna & data real dari Google Spreadsheet!`,
+          data: json.database,
+        };
       }
       return { success: false, message: json.message || 'Gagal menarik data dari Spreadsheet' };
     } catch (err: any) {
@@ -412,19 +494,29 @@ export class DbStore {
 
   // --- User & Role Management ---
   public getCurrentUser(): UserProfile {
-    return this.state.currentUser;
+    return this.state.currentUser || UNAUTHENTICATED_SESSION_USER;
   }
 
   public setCurrentUser(user: UserProfile) {
-    this.state.currentUser = user;
-    this.saveState();
+    const normalized = normalizeUserProfile(user) || user;
+    this.state.currentUser = normalized;
+    this.syncToLocalStorageOnly();
+    this.notify();
+  }
+
+  public logout() {
+    this.state.currentUser = UNAUTHENTICATED_SESSION_USER;
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}currentUser`);
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}session_active`);
+    }
+    this.notify();
   }
 
   public switchRole(role: UserRole) {
-    const userForRole = this.state.users.find((u) => u.role === role);
+    const userForRole = this.state.users.find((u) => u.role === role && u.status !== 'INACTIVE');
     if (userForRole) {
-      this.state.currentUser = userForRole;
-      this.saveState();
+      this.setCurrentUser(userForRole);
     }
   }
 
@@ -444,36 +536,135 @@ export class DbStore {
     unitOrWard?: string;
     providerId?: string;
   }): { success: boolean; message: string; user?: UserProfile } {
-    const id = `USR-${Date.now().toString().slice(-4)}`;
+    const cleanName = safeString(userData.name);
+    const cleanNip = safeString(userData.nipOrNik);
+    const cleanEmail = safeString(userData.email).toLowerCase();
+    const cleanRole = normalizeUserRole(userData.role);
+    const cleanPassword = safeString(userData.password);
+    const cleanUsername = deriveSafeUsername(userData.username, cleanEmail, cleanNip, cleanName);
+
+    if (!cleanName) {
+      return { success: false, message: 'Nama lengkap petugas wajib diisi.' };
+    }
+    if (!cleanNip) {
+      return { success: false, message: 'NIP / NIK petugas wajib diisi.' };
+    }
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      return { success: false, message: 'Format alamat email petugas tidak valid.' };
+    }
+    if ((cleanRole === 'ADMIN' || cleanRole === 'AHLI_GIZI') && cleanPassword.length < 6) {
+      return {
+        success: false,
+        message: 'Akun Admin dan Ahli Gizi wajib memiliki kata sandi minimal 6 karakter.',
+      };
+    }
+
+    const duplicate = this.state.users.find(
+      (u) =>
+        (cleanEmail && u.email.toLowerCase() === cleanEmail) ||
+        (cleanUsername && (u.username || '').toLowerCase() === cleanUsername.toLowerCase())
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        message: `Email atau username sudah digunakan oleh akun ${duplicate.name}.`,
+      };
+    }
+
+    const id = `USR-${Date.now().toString().slice(-6)}`;
     const newUser: UserProfile = {
       id,
-      name: userData.name.trim(),
-      nipOrNik: userData.nipOrNik.trim(),
-      role: userData.role,
-      email: userData.email.trim(),
-      username: userData.username?.trim() || userData.email.split('@')[0],
-      password: userData.password || 'password123',
-      status: userData.status || 'ACTIVE',
-      phoneNumber: userData.phoneNumber?.trim() || '',
-      unitOrWard: userData.unitOrWard?.trim() || '',
-      providerId: userData.providerId,
+      name: cleanName,
+      nipOrNik: cleanNip,
+      role: cleanRole,
+      email: cleanEmail,
+      username: cleanUsername,
+      password: cleanPassword,
+      status: normalizeUserStatus(userData.status),
+      phoneNumber: safeString(userData.phoneNumber),
+      unitOrWard: safeString(userData.unitOrWard),
+      providerId: cleanRole === 'PENYEDIA' ? safeString(userData.providerId) || undefined : undefined,
     };
+
     this.state.users.push(newUser);
     this.logAudit('CREATE_USER', 'Manajemen Pengguna', newUser.id, `Pengguna baru ${newUser.name} (${newUser.role}) ditambahkan`);
     this.saveState();
-    return { success: true, message: `Pengguna ${newUser.name} berhasil ditambahkan`, user: newUser };
+    return { success: true, message: `Pengguna ${newUser.name} berhasil ditambahkan dan disinkronkan.`, user: newUser };
   }
 
   public updateUser(id: string, updates: Partial<UserProfile>): { success: boolean; message: string; user?: UserProfile } {
     const userIndex = this.state.users.findIndex((u) => u.id === id);
-    if (userIndex === -1) return { success: false, message: 'Pengguna tidak ditemukan' };
-    this.state.users[userIndex] = { ...this.state.users[userIndex], ...updates };
-    if (this.state.currentUser.id === id) {
-      this.state.currentUser = { ...this.state.currentUser, ...updates };
+    if (userIndex === -1) return { success: false, message: 'Pengguna tidak ditemukan.' };
+
+    const existing = this.state.users[userIndex];
+    const nextEmail = updates.email !== undefined ? safeString(updates.email).toLowerCase() : existing.email;
+    const nextName = updates.name !== undefined ? safeString(updates.name) : existing.name;
+    const nextNip = updates.nipOrNik !== undefined ? safeString(updates.nipOrNik) : existing.nipOrNik;
+    const nextRole = updates.role !== undefined ? normalizeUserRole(updates.role) : existing.role;
+    const nextUsername =
+      updates.username !== undefined
+        ? deriveSafeUsername(updates.username, nextEmail, nextNip, nextName)
+        : existing.username;
+
+    if (!nextName) {
+      return { success: false, message: 'Nama lengkap petugas wajib diisi.' };
     }
-    this.logAudit('UPDATE_USER', 'Manajemen Pengguna', id, `Data pengguna ${this.state.users[userIndex].name} diperbarui`);
+    if (!nextEmail || !isValidEmail(nextEmail)) {
+      return { success: false, message: 'Format alamat email tidak valid.' };
+    }
+
+    const duplicate = this.state.users.find(
+      (u) =>
+        u.id !== id &&
+        ((nextEmail && u.email.toLowerCase() === nextEmail) ||
+          (nextUsername && (u.username || '').toLowerCase() === nextUsername.toLowerCase()))
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        message: `Email atau username bentrok dengan akun ${duplicate.name}.`,
+      };
+    }
+
+    const nextPassword =
+      updates.password !== undefined && safeString(updates.password).length > 0
+        ? safeString(updates.password)
+        : existing.password || '';
+
+    if ((nextRole === 'ADMIN' || nextRole === 'AHLI_GIZI') && nextPassword.length < 6) {
+      return {
+        success: false,
+        message: 'Akun Admin dan Ahli Gizi wajib memiliki kata sandi minimal 6 karakter.',
+      };
+    }
+
+    const mergedUser: UserProfile = {
+      ...existing,
+      ...updates,
+      name: nextName,
+      nipOrNik: nextNip,
+      role: nextRole,
+      email: nextEmail,
+      username: nextUsername,
+      password: nextPassword,
+      status: updates.status !== undefined ? normalizeUserStatus(updates.status) : existing.status,
+      phoneNumber: updates.phoneNumber !== undefined ? safeString(updates.phoneNumber) : existing.phoneNumber,
+      unitOrWard: updates.unitOrWard !== undefined ? safeString(updates.unitOrWard) : existing.unitOrWard,
+      providerId:
+        nextRole === 'PENYEDIA'
+          ? updates.providerId !== undefined
+            ? safeString(updates.providerId) || undefined
+            : existing.providerId
+          : undefined,
+    };
+
+    this.state.users[userIndex] = mergedUser;
+    if (this.state.currentUser.id === id) {
+      this.state.currentUser = mergedUser;
+    }
+    this.logAudit('UPDATE_USER', 'Manajemen Pengguna', id, `Data pengguna ${mergedUser.name} diperbarui`);
     this.saveState();
-    return { success: true, message: `Data pengguna berhasil diperbarui`, user: this.state.users[userIndex] };
+    return { success: true, message: `Data pengguna ${mergedUser.name} berhasil diperbarui.`, user: mergedUser };
   }
 
   public deleteUser(id: string): { success: boolean; message: string } {
@@ -490,12 +681,21 @@ export class DbStore {
 
   public resetUserPassword(id: string, newPassword?: string): { success: boolean; message: string; password?: string } {
     const user = this.state.users.find((u) => u.id === id);
-    if (!user) return { success: false, message: 'Pengguna tidak ditemukan' };
-    const generatedPassword = newPassword && newPassword.trim() ? newPassword.trim() : `gizi${Math.floor(1000 + Math.random() * 9000)}`;
+    if (!user) return { success: false, message: 'Pengguna tidak ditemukan.' };
+
+    const trimmed = safeString(newPassword);
+    if (newPassword !== undefined && trimmed.length < 6) {
+      return { success: false, message: 'Kata sandi baru minimal harus 6 karakter.' };
+    }
+
+    const generatedPassword = trimmed || `Gizi${Math.floor(1000 + Math.random() * 9000)}!`;
     user.password = generatedPassword;
+    if (this.state.currentUser.id === id) {
+      this.state.currentUser = { ...this.state.currentUser, password: generatedPassword };
+    }
     this.logAudit('RESET_PASSWORD', 'Manajemen Pengguna', id, `Password pengguna ${user.name} direset`);
     this.saveState();
-    return { success: true, message: `Password pengguna ${user.name} berhasil direset`, password: generatedPassword };
+    return { success: true, message: `Password pengguna ${user.name} berhasil direset.`, password: generatedPassword };
   }
 
   // --- Audit Logging ---
@@ -653,6 +853,7 @@ export class DbStore {
         o.status = 'CANCELLED';
         o.cancellationReason = `[PASIEN PULANG] Dihentikan oleh ${params.dischargedBy}. Catatan: ${params.dischargeNotes || 'Pasien telah pulang'}`;
         o.billingStatus = 'TIDAK_DAPAT_DITAGIHKAN';
+        if (!Array.isArray(o.statusHistory)) o.statusHistory = [];
         o.statusHistory.push({
           status: 'CANCELLED',
           timestamp: nowIso,
@@ -1115,6 +1316,7 @@ export class DbStore {
     const nowIso = new Date().toISOString();
     order.status = 'CANCELLED';
     order.billingStatus = 'TIDAK_DAPAT_DITAGIHKAN';
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push({
       status: 'CANCELLED',
       timestamp: nowIso,
@@ -1188,7 +1390,8 @@ export class DbStore {
       order.totalEstimatedPrice = unitPriceSum * portions;
 
       order.status = 'SENT_TO_PROVIDER';
-      order.statusHistory.push(
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push(
         {
           status: 'NUTRITION_APPROVED',
           timestamp: nowIso,
@@ -1213,7 +1416,8 @@ export class DbStore {
     } else if (params.decision === 'RETURN') {
       order.status = 'RETURNED_FOR_REVISION';
       order.revisionReason = params.revisionReason || params.notes || 'Perlu perbaikan order';
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'RETURNED_FOR_REVISION',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1224,7 +1428,8 @@ export class DbStore {
     } else {
       order.status = 'REJECTED';
       order.billingStatus = 'TIDAK_DAPAT_DITAGIHKAN';
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'REJECTED',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1247,7 +1452,8 @@ export class DbStore {
     if (accept) {
       order.status = 'PROVIDER_ACCEPTED';
       order.providerAcceptedAt = nowIso;
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'PROVIDER_ACCEPTED',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1259,7 +1465,8 @@ export class DbStore {
       order.status = 'REJECTED';
       order.providerRejectReason = rejectReason || 'Kapasitas penuh / kendala teknis';
       order.billingStatus = 'TIDAK_DAPAT_DITAGIHKAN';
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'REJECTED',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1279,6 +1486,7 @@ export class DbStore {
     const nowIso = new Date().toISOString();
     order.status = 'FOOD_PREPARATION';
     order.preparedPortionCount = order.portionCount;
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push({
       status: 'FOOD_PREPARATION',
       timestamp: nowIso,
@@ -1304,6 +1512,7 @@ export class DbStore {
     order.courierName = params.courierName;
     order.shippedAt = nowIso;
     order.status = 'IN_DELIVERY';
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push(
       {
         status: 'READY_TO_DELIVER',
@@ -1360,7 +1569,8 @@ export class DbStore {
 
     if (params.discrepancyAction === 'DITOLAK_MINTA_GANTI' || params.discrepancyAction === 'DIBATALKAN') {
       order.status = 'DELIVERY_EXCEPTION';
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'DELIVERY_EXCEPTION',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1370,7 +1580,8 @@ export class DbStore {
       this.logAudit('FOOD_INSPECTION_REJECTED', 'Penerimaan Makanan', order.orderNumber, `Makanan tidak lolos inspeksi mutu. Tindakan: ${params.discrepancyAction}`);
     } else {
       order.status = 'RECEIVED_BY_WAITER';
-      order.statusHistory.push({
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+    order.statusHistory.push({
         status: 'RECEIVED_BY_WAITER',
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
@@ -1422,6 +1633,7 @@ export class DbStore {
     order.finalBilledAmount = unitTariff * portions;
     order.billingStatus = 'MENUNGGU_VERIFIKASI';
 
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push(
       {
         status: 'DISTRIBUTION_IN_PROGRESS',
@@ -1499,6 +1711,7 @@ export class DbStore {
     };
 
     order.status = 'CONSUMPTION_RECORDED';
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push({
       status: 'CONSUMPTION_RECORDED',
       timestamp: nowIso,
@@ -1525,6 +1738,7 @@ export class DbStore {
     const nowIso = new Date().toISOString();
     order.status = 'COMPLETED';
     order.billingStatus = 'TERVERIFIKASI';
+    if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push({
       status: 'COMPLETED',
       timestamp: nowIso,

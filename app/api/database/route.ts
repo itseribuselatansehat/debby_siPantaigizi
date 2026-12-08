@@ -5,9 +5,20 @@ import {
   INITIAL_APP_SETTINGS,
   INITIAL_DIET_TYPES,
   INITIAL_MENUS,
+  INITIAL_PROVIDERS,
   INITIAL_ROOMS,
   INITIAL_USERS,
 } from '@/lib/initial-data';
+import {
+  isValidGasWebAppUrl,
+  normalizeDietRecord,
+  normalizeMenuRecord,
+  normalizeOrderRecord,
+  normalizePatientRecord,
+  normalizeProviderRecord,
+  normalizeRoomRecord,
+  normalizeUsersList,
+} from '@/lib/data-normalizer';
 
 const DB_FILE_PATH = path.join(process.cwd(), 'global-database.json');
 const SETTINGS_FILE_PATH = path.join(process.cwd(), 'global-settings.json');
@@ -36,26 +47,49 @@ function getCleanInitialDatabase() {
     rooms: INITIAL_ROOMS,
     dietTypes: INITIAL_DIET_TYPES,
     menus: INITIAL_MENUS,
-    providers: [
-      {
-        id: 'PROV-01',
-        name: 'CV Berkah Bahari Boga Mandiri',
-        code: 'BBB-01',
-        contactPerson: 'Bpk. Mulyadi / Ibu Ratmi',
-        phone: '0818-0912-3456',
-        address: 'Jl. Bahari No. 12, Dermaga Barat Pulau Tidung, Kepulauan Seribu',
-        contractNumber: '027/SPK-GIZI/PKM-KSS/2026',
-        contractStart: '2026-01-01',
-        contractEnd: '2026-12-31',
-        status: 'ACTIVE',
-      },
-    ],
+    providers: INITIAL_PROVIDERS,
     auditLogs: [],
     settings: {
       ...INITIAL_APP_SETTINGS,
       ...(storedSettings || {}),
     },
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeDatabasePayload(db: any) {
+  if (!db || typeof db !== 'object') return getCleanInitialDatabase();
+  return {
+    ...db,
+    users: normalizeUsersList(db.users),
+    patients: Array.isArray(db.patients)
+      ? db.patients.map(normalizePatientRecord).filter(Boolean)
+      : [],
+    orders: Array.isArray(db.orders)
+      ? db.orders.map(normalizeOrderRecord).filter(Boolean)
+      : [],
+    menus:
+      Array.isArray(db.menus) && db.menus.length > 0
+        ? db.menus.map(normalizeMenuRecord).filter(Boolean)
+        : INITIAL_MENUS,
+    rooms:
+      Array.isArray(db.rooms) && db.rooms.length > 0
+        ? db.rooms.map(normalizeRoomRecord).filter(Boolean)
+        : INITIAL_ROOMS,
+    dietTypes:
+      Array.isArray(db.dietTypes) && db.dietTypes.length > 0
+        ? db.dietTypes.map(normalizeDietRecord).filter(Boolean)
+        : INITIAL_DIET_TYPES,
+    providers:
+      Array.isArray(db.providers) && db.providers.length > 0
+        ? db.providers.map(normalizeProviderRecord).filter(Boolean)
+        : INITIAL_PROVIDERS,
+    auditLogs: Array.isArray(db.auditLogs) ? db.auditLogs : [],
+    settings: {
+      ...INITIAL_APP_SETTINGS,
+      ...(loadStoredSettings() || {}),
+      ...(db.settings && typeof db.settings === 'object' ? db.settings : {}),
+    },
   };
 }
 
@@ -67,7 +101,7 @@ function loadStoredDatabase() {
       const data = fs.readFileSync(DB_FILE_PATH, 'utf-8');
       const parsed = JSON.parse(data);
       if (parsed && typeof parsed === 'object') {
-        inMemoryDatabase = parsed;
+        inMemoryDatabase = normalizeDatabasePayload(parsed);
         return inMemoryDatabase;
       }
     }
@@ -75,26 +109,82 @@ function loadStoredDatabase() {
     // fallback
   }
 
-  // Create clean initial baseline if file does not exist
   const initial = getCleanInitialDatabase();
   saveStoredDatabase(initial);
   return initial;
 }
 
 function saveStoredDatabase(db: any) {
-  inMemoryDatabase = db;
+  const normalized = normalizeDatabasePayload(db);
+  inMemoryDatabase = normalized;
   try {
-    fs.writeFileSync(DB_FILE_PATH, JSON.stringify(db, null, 2), 'utf-8');
+    fs.writeFileSync(DB_FILE_PATH, JSON.stringify(normalized, null, 2), 'utf-8');
   } catch {
     // write error fallback
   }
+  return normalized;
+}
+
+function mergeGasDatabase(currentDb: any, gasDb: any, activeGasUrl: string) {
+  const normalizedUsers = Array.isArray(gasDb.users)
+    ? normalizeUsersList(gasDb.users)
+    : normalizeUsersList(currentDb.users);
+
+  const normalizedPatients = Array.isArray(gasDb.patients)
+    ? gasDb.patients.map(normalizePatientRecord).filter(Boolean)
+    : currentDb.patients;
+
+  const normalizedOrders = Array.isArray(gasDb.orders)
+    ? gasDb.orders.map(normalizeOrderRecord).filter(Boolean)
+    : currentDb.orders;
+
+  const normalizedMenus =
+    Array.isArray(gasDb.menus) && gasDb.menus.length > 0
+      ? gasDb.menus.map(normalizeMenuRecord).filter(Boolean)
+      : currentDb.menus;
+
+  const normalizedRooms =
+    Array.isArray(gasDb.rooms) && gasDb.rooms.length > 0
+      ? gasDb.rooms.map(normalizeRoomRecord).filter(Boolean)
+      : currentDb.rooms;
+
+  const normalizedDietTypes =
+    Array.isArray(gasDb.dietTypes) && gasDb.dietTypes.length > 0
+      ? gasDb.dietTypes.map(normalizeDietRecord).filter(Boolean)
+      : currentDb.dietTypes;
+
+  const normalizedProviders =
+    Array.isArray(gasDb.providers) && gasDb.providers.length > 0
+      ? gasDb.providers.map(normalizeProviderRecord).filter(Boolean)
+      : currentDb.providers;
+
+  const mergedSettings = {
+    ...currentDb.settings,
+    ...(gasDb.settings && typeof gasDb.settings === 'object' ? gasDb.settings : {}),
+    gasWebAppUrl: activeGasUrl || gasDb.settings?.gasWebAppUrl || currentDb.settings?.gasWebAppUrl || '',
+    lastGasSyncAt: new Date().toISOString(),
+  };
+
+  return {
+    ...currentDb,
+    users: normalizedUsers,
+    patients: normalizedPatients,
+    orders: normalizedOrders,
+    menus: normalizedMenus.length > 0 ? normalizedMenus : INITIAL_MENUS,
+    rooms: normalizedRooms.length > 0 ? normalizedRooms : INITIAL_ROOMS,
+    dietTypes: normalizedDietTypes.length > 0 ? normalizedDietTypes : INITIAL_DIET_TYPES,
+    providers: normalizedProviders.length > 0 ? normalizedProviders : INITIAL_PROVIDERS,
+    auditLogs: Array.isArray(gasDb.auditLogs) && gasDb.auditLogs.length > 0 ? gasDb.auditLogs : currentDb.auditLogs,
+    settings: mergedSettings,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 /**
  * Trigger forward sync to Google Apps Script Web App
  */
 async function forwardSyncToGas(gasWebAppUrl: string, database: any) {
-  if (!gasWebAppUrl || !gasWebAppUrl.startsWith('https://script.google.com/macros/s/')) {
+  if (!isValidGasWebAppUrl(gasWebAppUrl)) {
     return null;
   }
 
@@ -107,11 +197,11 @@ async function forwardSyncToGas(gasWebAppUrl: string, database: any) {
       rooms: database.rooms || [],
       dietTypes: database.dietTypes || [],
       providers: database.providers || [],
-      auditLogs: (database.auditLogs || []).slice(-100), // last 100 audit entries
+      auditLogs: (database.auditLogs || []).slice(-100),
       settings: database.settings || {},
     };
 
-    const response = await fetch(gasWebAppUrl, {
+    const response = await fetch(gasWebAppUrl.trim(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -136,20 +226,30 @@ async function forwardSyncToGas(gasWebAppUrl: string, database: any) {
  * Tarik data database dari Google Spreadsheet melalui Google Apps Script Web App
  */
 async function pullDatabaseFromGas(gasWebAppUrl: string) {
-  if (!gasWebAppUrl || !gasWebAppUrl.startsWith('https://script.google.com/macros/s/')) {
+  if (!isValidGasWebAppUrl(gasWebAppUrl)) {
     throw new Error('URL Web App Google Apps Script belum valid.');
   }
 
-  const response = await fetch(`${gasWebAppUrl}?action=getDatabase`, {
+  const cleanUrl = gasWebAppUrl.trim();
+  const separator = cleanUrl.includes('?') ? '&' : '?';
+  const response = await fetch(`${cleanUrl}${separator}action=getDatabase`, {
     method: 'GET',
     redirect: 'follow',
+    cache: 'no-store',
   });
 
-  const resJson = await response.json();
+  const text = await response.text();
+  let resJson: any = null;
+  try {
+    resJson = JSON.parse(text);
+  } catch {
+    throw new Error('Respons dari Google Apps Script bukan format JSON yang valid. Pastikan deployment diset "Anyone".');
+  }
+
   if (resJson && resJson.status === 'SUCCESS' && resJson.database) {
     return resJson.database;
   }
-  throw new Error(resJson?.message || 'Gagal menarik data dari Google Apps Script.');
+  throw new Error(resJson?.message || resJson?.error || 'Gagal menarik data dari Google Apps Script.');
 }
 
 export async function GET(req: NextRequest) {
@@ -158,25 +258,15 @@ export async function GET(req: NextRequest) {
     const syncWithGas = searchParams.get('sync') === 'true';
 
     let currentDb = loadStoredDatabase();
+    const gasUrl = currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl || '';
+    let source = 'SERVER_GLOBAL_PERSISTENT';
 
-    // If sync requested and GAS URL configured, try pulling live data from Spreadsheet
-    const gasUrl = currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl;
-    if (syncWithGas && gasUrl) {
+    if (syncWithGas && isValidGasWebAppUrl(gasUrl)) {
       try {
         const gasDb = await pullDatabaseFromGas(gasUrl);
         if (gasDb) {
-          currentDb = {
-            ...currentDb,
-            users: Array.isArray(gasDb.users) && gasDb.users.length > 0 ? gasDb.users : currentDb.users,
-            patients: Array.isArray(gasDb.patients) ? gasDb.patients : currentDb.patients,
-            orders: Array.isArray(gasDb.orders) ? gasDb.orders : currentDb.orders,
-            menus: Array.isArray(gasDb.menus) && gasDb.menus.length > 0 ? gasDb.menus : currentDb.menus,
-            rooms: Array.isArray(gasDb.rooms) && gasDb.rooms.length > 0 ? gasDb.rooms : currentDb.rooms,
-            dietTypes: Array.isArray(gasDb.dietTypes) && gasDb.dietTypes.length > 0 ? gasDb.dietTypes : currentDb.dietTypes,
-            providers: Array.isArray(gasDb.providers) && gasDb.providers.length > 0 ? gasDb.providers : currentDb.providers,
-            updatedAt: new Date().toISOString(),
-          };
-          saveStoredDatabase(currentDb);
+          currentDb = saveStoredDatabase(mergeGasDatabase(currentDb, gasDb, gasUrl));
+          source = 'GOOGLE_SPREADSHEET_LIVE';
         }
       } catch (e) {
         console.warn('Sync from GAS on GET skipped:', e);
@@ -186,7 +276,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       database: currentDb,
-      source: 'SERVER_GLOBAL_PERSISTENT',
+      source,
     });
   } catch (error: any) {
     return NextResponse.json(
@@ -204,33 +294,36 @@ export async function POST(req: NextRequest) {
     }
 
     const currentDb = loadStoredDatabase();
-    const gasUrl = body.gasWebAppUrl || currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl;
+    const gasUrl = String(
+      body.gasWebAppUrl || currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl || ''
+    ).trim();
 
-    // Aksi khusus: Tarik data dari Google Sheets sekarang
+    // Aksi khusus: Tarik data langsung dari Google Sheets
     if (body.action === 'pullFromGas') {
-      if (!gasUrl) {
+      if (!isValidGasWebAppUrl(gasUrl)) {
         return NextResponse.json(
-          { success: false, message: 'URL Web App GAS belum dikonfigurasi di Pengaturan.' },
+          {
+            success: false,
+            message: 'URL Web App GAS belum dikonfigurasi atau formatnya tidak valid (harus https://script.google.com/macros/s/...).',
+          },
           { status: 400 }
         );
       }
+
       try {
         const gasDb = await pullDatabaseFromGas(gasUrl);
-        const mergedDb = {
-          ...currentDb,
-          users: Array.isArray(gasDb.users) && gasDb.users.length > 0 ? gasDb.users : currentDb.users,
-          patients: Array.isArray(gasDb.patients) ? gasDb.patients : currentDb.patients,
-          orders: Array.isArray(gasDb.orders) ? gasDb.orders : currentDb.orders,
-          menus: Array.isArray(gasDb.menus) && gasDb.menus.length > 0 ? gasDb.menus : currentDb.menus,
-          rooms: Array.isArray(gasDb.rooms) && gasDb.rooms.length > 0 ? gasDb.rooms : currentDb.rooms,
-          dietTypes: Array.isArray(gasDb.dietTypes) && gasDb.dietTypes.length > 0 ? gasDb.dietTypes : currentDb.dietTypes,
-          providers: Array.isArray(gasDb.providers) && gasDb.providers.length > 0 ? gasDb.providers : currentDb.providers,
-          updatedAt: new Date().toISOString(),
-        };
-        saveStoredDatabase(mergedDb);
+        const mergedDb = saveStoredDatabase(mergeGasDatabase(currentDb, gasDb, gasUrl));
+
+        // Pastikan pengaturan global ikut tersimpan bila URL baru dimasukkan dari portal login
+        try {
+          fs.writeFileSync(SETTINGS_FILE_PATH, JSON.stringify(mergedDb.settings, null, 2), 'utf-8');
+        } catch {
+          // ignore
+        }
+
         return NextResponse.json({
           success: true,
-          message: 'Seluruh data real berhasil ditarik langsung dari Google Spreadsheet!',
+          message: `Berhasil menarik ${mergedDb.users.length} akun pengguna, ${mergedDb.patients.length} pasien, dan ${mergedDb.orders.length} transaksi langsung dari Google Spreadsheet!`,
           database: mergedDb,
         });
       } catch (err: any) {
@@ -243,9 +336,9 @@ export async function POST(req: NextRequest) {
 
     // Update database menyeluruh
     const incomingDb = body.database || body;
-    const updatedDb = {
+    const updatedDb = saveStoredDatabase({
       ...currentDb,
-      users: incomingDb.users !== undefined ? incomingDb.users : currentDb.users,
+      users: incomingDb.users !== undefined ? normalizeUsersList(incomingDb.users) : currentDb.users,
       patients: incomingDb.patients !== undefined ? incomingDb.patients : currentDb.patients,
       orders: incomingDb.orders !== undefined ? incomingDb.orders : currentDb.orders,
       rooms: incomingDb.rooms !== undefined ? incomingDb.rooms : currentDb.rooms,
@@ -253,14 +346,15 @@ export async function POST(req: NextRequest) {
       menus: incomingDb.menus !== undefined ? incomingDb.menus : currentDb.menus,
       providers: incomingDb.providers !== undefined ? incomingDb.providers : currentDb.providers,
       auditLogs: incomingDb.auditLogs !== undefined ? incomingDb.auditLogs : currentDb.auditLogs,
-      settings: incomingDb.settings !== undefined ? { ...currentDb.settings, ...incomingDb.settings } : currentDb.settings,
+      settings:
+        incomingDb.settings !== undefined
+          ? { ...currentDb.settings, ...incomingDb.settings }
+          : currentDb.settings,
       updatedAt: new Date().toISOString(),
-    };
+    });
 
-    saveStoredDatabase(updatedDb);
-
-    // Kirim sinkronisasi ke GAS di latar belakang jika URL tersedia
-    if (gasUrl && body.syncWithGas !== false) {
+    // Forward sync ke GAS bila diminta
+    if (isValidGasWebAppUrl(gasUrl) && body.syncWithGas === true) {
       forwardSyncToGas(gasUrl, updatedDb).catch((err) => {
         console.warn('Background GAS sync failed:', err);
       });
@@ -268,8 +362,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Database berhasil disimpan permanen di semua browser & disinkronkan ke Google Spreadsheet.',
+      message: 'Database berhasil disimpan permanen dan disinkronkan.',
       updatedAt: updatedDb.updatedAt,
+      database: updatedDb,
     });
   } catch (error: any) {
     return NextResponse.json(

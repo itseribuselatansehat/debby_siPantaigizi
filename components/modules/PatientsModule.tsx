@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Patient } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { safeString } from '@/lib/data-normalizer';
 import { calculateAgeAtDate, formatJakartaDate, formatJakartaDateTime, formatRupiah, getTodayISODateJakarta } from '@/lib/date-utils';
 import { printPatientMealHistoryInNewTab, printPatientDeliveryInNewTab } from '@/lib/print-bast-service';
 import {
@@ -61,18 +62,26 @@ export function PatientsModule({ patients, onPatientUpdated }: PatientsModulePro
   const [clinicalDiagnosis, setClinicalDiagnosis] = useState('');
   const [allergiesInput, setAllergiesInput] = useState('');
   const [dietaryRestrictions, setDietaryRestrictions] = useState('');
-  const [registeredByName, setRegisteredByName] = useState('dr. Farhan Pratama');
-  const [attendingNurseName, setAttendingNurseName] = useState('Ns. Ratna Wulandari, S.Kep');
-
   const currentUser = db.getCurrentUser();
+  const activeNurseAccount = db.getUsers().find((u) => u.role === 'PERAWAT' && u.status !== 'INACTIVE');
+  const [registeredByName, setRegisteredByName] = useState(
+    currentUser && currentUser.id !== 'GUEST-SESSION' ? safeString(currentUser.name) : ''
+  );
+  const [attendingNurseName, setAttendingNurseName] = useState(
+    currentUser?.role === 'PERAWAT'
+      ? safeString(currentUser.name)
+      : safeString(activeNurseAccount?.name)
+  );
 
+  const q = safeString(searchQuery).toLowerCase();
   const filteredPatients = patients.filter((p) => {
     const matchesSearch =
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.mrn.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.clinicalDiagnosis.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (p.registeredByName && p.registeredByName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (p.attendingNurseName && p.attendingNurseName.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      safeString(p.name).toLowerCase().includes(q) ||
+      safeString(p.mrn).toLowerCase().includes(q) ||
+      safeString(p.clinicalDiagnosis).toLowerCase().includes(q) ||
+      safeString(p.registeredByName).toLowerCase().includes(q) ||
+      safeString(p.attendingNurseName).toLowerCase().includes(q);
 
     const matchesRoom = filterRoom === 'ALL' || p.room === filterRoom;
     const matchesStatus =
@@ -106,7 +115,7 @@ export function PatientsModule({ patients, onPatientUpdated }: PatientsModulePro
       bed: roomObj.bed,
       admissionDate,
       registeredByName: registeredByName.trim() || currentUser.name,
-      attendingNurseName: attendingNurseName.trim() || 'Ns. Ratna Wulandari, S.Kep',
+      attendingNurseName: attendingNurseName.trim() || currentUser.name,
       status: 'ACTIVE',
       clinicalDiagnosis: clinicalDiagnosis.trim(),
       foodAllergies: allergies,
@@ -522,7 +531,7 @@ export function PatientsModule({ patients, onPatientUpdated }: PatientsModulePro
                     type="text"
                     value={attendingNurseName}
                     onChange={(e) => setAttendingNurseName(e.target.value)}
-                    placeholder="Contoh: Ns. Ratna Wulandari, S.Kep"
+                    placeholder="Nama perawat penanggung jawab ruangan"
                     className="w-full px-3 py-1.5 border border-teal-300 rounded-lg text-xs bg-white text-slate-800 focus:ring-1 focus:ring-teal-500"
                     required
                   />

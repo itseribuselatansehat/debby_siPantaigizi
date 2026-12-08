@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { AuditLogEntry } from '@/types/nutrition';
 import { formatJakartaDateTime } from '@/lib/date-utils';
+import { safeString } from '@/lib/data-normalizer';
 import { History, Search, Shield, Filter, Calendar } from 'lucide-react';
 
 interface AuditLogModuleProps {
@@ -13,12 +14,14 @@ export function AuditLogModule({ logs }: AuditLogModuleProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterModule, setFilterModule] = useState('ALL');
 
+  const q = safeString(searchQuery).toLowerCase();
   const filteredLogs = logs.filter((log) => {
     const matchesSearch =
-      log.referenceId.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      log.userName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      log.details.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      log.action.toLowerCase().includes(searchQuery.toLowerCase());
+      !q ||
+      safeString(log.referenceId).toLowerCase().includes(q) ||
+      safeString(log.userName).toLowerCase().includes(q) ||
+      safeString(log.details).toLowerCase().includes(q) ||
+      safeString(log.action).toLowerCase().includes(q);
 
     const matchesModule = filterModule === 'ALL' || log.module === filterModule;
     return matchesSearch && matchesModule;

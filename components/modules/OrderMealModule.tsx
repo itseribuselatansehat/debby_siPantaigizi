@@ -1,34 +1,27 @@
 'use client';
 
 import React, { useState } from 'react';
-import { MealOrder, Patient, MenuItem } from '@/types/nutrition';
+import { MealOrder, MealSchedule, Patient, MenuItem } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { ORDER_CUTOFF_TIMES } from '@/lib/initial-data';
 import { safeString } from '@/lib/data-normalizer';
 import {
   calculateAgeAtDate,
   formatJakartaDate,
   formatJakartaDateTime,
-  formatRupiah,
   getTodayISODateJakarta,
   cleanAndFormatWaPhone,
   getAppPublicUrl,
 } from '@/lib/date-utils';
-import { SopProgressBar } from '@/components/common/SopProgressBar';
 import {
   Utensils,
   Plus,
   AlertTriangle,
   Search,
-  Filter,
   CheckCircle2,
   XCircle,
-  FileText,
-  Calendar,
-  User,
-  Bed,
-  Share2,
   Send,
-  ExternalLink,
+  Clock,
 } from 'lucide-react';
 
 interface OrderMealModuleProps {
@@ -53,8 +46,9 @@ export function OrderMealModule({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
 
-  // Form State for Doctor/Nurse (NO schedule dropdown, NO menu selector)
+  // Form State for Doctor/Nurse
   const [serviceDate, setServiceDate] = useState<string>(getTodayISODateJakarta());
+  const [schedule, setSchedule] = useState<MealSchedule>('SIANG');
   const [selectedPatientId, setSelectedPatientId] = useState<string>(patients[0]?.id || '');
   const [portionCount, setPortionCount] = useState<number>(1);
   const [dietaryInstruction, setDietaryInstruction] = useState<string>('Diet Makanan Lunak');
@@ -75,9 +69,16 @@ export function OrderMealModule({
 
   const generateWhatsAppMessage = (order: MealOrder) => {
     const appUrl = getAppPublicUrl();
+    const schedLabel =
+      order.schedule === 'SARAPAN'
+        ? 'Sarapan Pagi (Batas 05.00 WIB)'
+        : order.schedule === 'MALAM'
+        ? 'Makan Malam (Batas 16.00 WIB)'
+        : 'Makan Siang (Batas 11.00 WIB)';
     return (
       `*ORDER MAKAN RAWAT INAP PUSKESMAS KEPULAUAN SERIBU*\n\n` +
       `No. Order: *${order.orderNumber}*\n` +
+      `Jadwal Makan: *${schedLabel}*\n` +
       `Pasien: *${order.patientName}* (RM: ${order.patientMrn})\n` +
       `Ruang/Bed: *${order.room} (${order.bed})*\n` +
       `Diagnosis: ${order.medicalDiagnosis}\n` +
@@ -118,6 +119,7 @@ export function OrderMealModule({
 
     const res = db.createOrder({
       serviceDate,
+      schedule,
       patientId: selectedPatientId,
       portionCount,
       dietaryNotes: dietaryInstruction.trim(),
@@ -195,6 +197,25 @@ export function OrderMealModule({
           <Plus className="w-4 h-4" />
           <span>+ Buat Order Makan Baru</span>
         </button>
+      </div>
+
+      {/* Keterangan Batas Waktu Pemesanan Makanan */}
+      <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+        <div className="flex items-center gap-2 font-bold">
+          <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>Batas Waktu Pemesanan Makanan Rawat Inap:</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-bold text-amber-900">
+            Sarapan: {ORDER_CUTOFF_TIMES.SARAPAN.cutoff} WIB
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-teal-300 font-bold text-teal-900">
+            Makan Siang: {ORDER_CUTOFF_TIMES.SIANG.cutoff} WIB
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-300 font-bold text-indigo-900">
+            Makan Malam: {ORDER_CUTOFF_TIMES.MALAM.cutoff} WIB
+          </span>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -299,13 +320,21 @@ export function OrderMealModule({
                           <Send className="w-3 h-3 text-emerald-600" />
                           <span>WA Gizi</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedOrder(order)}
-                          className="px-2 py-1 text-[11px] font-medium text-teal-700 hover:text-teal-900 hover:bg-teal-50 rounded border border-teal-200 transition-colors"
-                        >
-                          Detail
-                        </button>
+                        {['DRAFT', 'SUBMITTED', 'NUTRITION_REVIEW', 'RETURNED_FOR_REVISION'].includes(order.status) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedOrder(order);
+                              setCancelReason('');
+                              setShowCancelModal(true);
+                            }}
+                            className="px-2 py-1 text-[11px] font-medium text-rose-700 hover:text-rose-900 hover:bg-rose-50 rounded border border-rose-200 transition-colors inline-flex items-center gap-1"
+                            title="Batalkan order makan"
+                          >
+                            <XCircle className="w-3 h-3" />
+                            <span>Batalkan</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -342,16 +371,38 @@ export function OrderMealModule({
             )}
 
             <form onSubmit={handleCreateOrder} className="space-y-4">
-              {/* Tanggal Pelayanan */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Tanggal Pelayanan Makan *</label>
-                <input
-                  type="date"
-                  value={serviceDate}
-                  onChange={(e) => setServiceDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-500 font-mono text-xs"
-                  required
-                />
+              {/* Tanggal Pelayanan & Jadwal Makan + Batas Waktu */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Tanggal Pelayanan Makan *</label>
+                  <input
+                    type="date"
+                    value={serviceDate}
+                    onChange={(e) => setServiceDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-500 font-mono text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Jadwal Makan &amp; Batas Order *</label>
+                  <select
+                    value={schedule}
+                    onChange={(e) => setSchedule(e.target.value as MealSchedule)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-1 focus:ring-teal-500 text-xs bg-white font-semibold"
+                    required
+                  >
+                    <option value="SARAPAN">Sarapan — Batas Pemesanan {ORDER_CUTOFF_TIMES.SARAPAN.cutoff} WIB</option>
+                    <option value="SIANG">Makan Siang — Batas Pemesanan {ORDER_CUTOFF_TIMES.SIANG.cutoff} WIB</option>
+                    <option value="MALAM">Makan Malam — Batas Pemesanan {ORDER_CUTOFF_TIMES.MALAM.cutoff} WIB</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-center gap-2">
+                <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>
+                  <strong>Batas Waktu Pemesanan:</strong> Sarapan {ORDER_CUTOFF_TIMES.SARAPAN.cutoff} · Makan Siang {ORDER_CUTOFF_TIMES.SIANG.cutoff} · Makan Malam {ORDER_CUTOFF_TIMES.MALAM.cutoff} WIB
+                </span>
               </div>
 
               {/* Patient Selector */}
@@ -514,88 +565,6 @@ export function OrderMealModule({
               >
                 Tutup / Nanti Saja
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Detail SOP Modal for Selected Order */}
-      {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 my-8 animate-in fade-in-50 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div>
-                <span className="font-mono text-xs font-bold text-teal-800">{selectedOrder.orderNumber}</span>
-                <h3 className="text-base font-bold text-slate-900">
-                  Detail Transaksi SOP Pemberian Makanan Pasien
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                className="text-slate-400 hover:text-slate-700 text-sm font-semibold"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* SOP Progress Bar */}
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
-              <SopProgressBar status={selectedOrder.status} />
-            </div>
-
-            {/* Order Details Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <p className="font-semibold text-slate-900 border-b border-slate-200 pb-1">Identitas Pasien</p>
-                <p>Nama Pasien: <strong>{selectedOrder.patientName}</strong></p>
-                <p>Nomor Rekam Medis: <strong className="font-mono">{selectedOrder.patientMrn}</strong></p>
-                <p>Ruangan: <strong>{selectedOrder.room} ({selectedOrder.bed})</strong></p>
-                <p>Diagnosis: <strong className="text-slate-800">{selectedOrder.medicalDiagnosis}</strong></p>
-                <p className="text-rose-700">
-                  Alergi / Pantangan: <strong>{selectedOrder.allergies.join(', ') || 'Tidak ada'}</strong>
-                </p>
-              </div>
-
-              <div className="space-y-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <p className="font-semibold text-slate-900 border-b border-slate-200 pb-1">Spesifikasi Makanan</p>
-                <p>Jadwal Pelayanan: <strong>{selectedOrder.selectedSchedules?.join(', ') || selectedOrder.schedule}</strong></p>
-                <p>Jenis Diet: <strong>{selectedOrder.dietTypeName}</strong></p>
-                <p>Menu Disetujui: <strong>{selectedOrder.menuName || 'Menunggu verifikasi gizi'}</strong></p>
-                <p>Jumlah Porsi: <strong className="font-mono">{selectedOrder.portionCount} porsi</strong></p>
-                <p>Nilai Tagihan: <strong className="font-mono text-teal-800">{formatRupiah(selectedOrder.totalEstimatedPrice)}</strong></p>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => handleSendViaWhatsApp(selectedOrder)}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold inline-flex items-center gap-1.5 shadow-sm"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Kirim via WhatsApp ke Petugas Gizi</span>
-              </button>
-
-              <div className="flex items-center gap-2">
-                {['DRAFT', 'SUBMITTED', 'NUTRITION_REVIEW', 'RETURNED_FOR_REVISION'].includes(selectedOrder.status) && (
-                  <button
-                    type="button"
-                    onClick={() => setShowCancelModal(true)}
-                    className="px-3 py-1.5 text-rose-700 hover:bg-rose-50 border border-rose-200 rounded"
-                  >
-                    Batalkan Order
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-medium"
-                >
-                  Tutup
-                </button>
-              </div>
             </div>
           </div>
         </div>

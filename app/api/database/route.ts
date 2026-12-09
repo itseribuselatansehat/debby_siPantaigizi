@@ -23,8 +23,103 @@ import {
 const DB_FILE_PATH = path.join(process.cwd(), 'global-database.json');
 const SETTINGS_FILE_PATH = path.join(process.cwd(), 'global-settings.json');
 
-// In-memory cache
+// In-memory cache with disk mtime tracking
 let inMemoryDatabase: any = null;
+let lastLoadedDbMtime = 0;
+let lastLoadedSettingsMtime = 0;
+
+const LEGACY_ROOM_IDS = new Set([
+  'RM-LT1-BED1',
+  'RM-LT1-BED2',
+  'RM-LT1-BED3',
+  'RM-LT1-BED4',
+  'RM-LT2-L-BED1',
+  'RM-LT2-L-BED2',
+  'RM-LT2-L-BED3',
+  'RM-LT2-P-BED1',
+  'RM-LT2-P-BED2',
+  'RM-LT2-P-BED3',
+  'RM-LT2-A-BED1',
+  'RM-LT2-A-BED2',
+  'RM-LT2-A-BED3',
+]);
+
+const LEGACY_ROOM_NAMES = new Set([
+  'Ruang Rawat Inap Lt. 1',
+  'Ruang Rawat Inap Lt. 2 Laki-laki',
+  'Ruang Rawat Inap Lt. 2 Perempuan',
+  'Ruang Rawat Inap Lt. 2 Anak-anak',
+]);
+
+function upgradeRoomsIfLegacy(rawRooms: any[]): any[] {
+  const normalized = rawRooms.map(normalizeRoomRecord).filter(Boolean) as any[];
+  if (normalized.length === 0) return INITIAL_ROOMS;
+  const hasOnlyLegacy = normalized.every(
+    (r) => LEGACY_ROOM_IDS.has(r.id) || LEGACY_ROOM_NAMES.has(r.room)
+  );
+  if (hasOnlyLegacy) return INITIAL_ROOMS;
+  const filtered = normalized.filter(
+    (r) => !LEGACY_ROOM_IDS.has(r.id) && !LEGACY_ROOM_NAMES.has(r.room)
+  );
+  return filtered.length > 0 ? filtered : INITIAL_ROOMS;
+}
+
+function upgradeMenusIfLegacyDefault(rawMenus: any[]): any[] {
+  const normalized = rawMenus.map(normalizeMenuRecord).filter(Boolean) as any[];
+  if (normalized.length === 0) return INITIAL_MENUS;
+  const isExactLegacyDefault =
+    normalized.length === 3 &&
+    normalized.some((m) => m.code === 'SARAPAN-25K' && m.pricePerPortion === 25000) &&
+    normalized.some((m) => m.code === 'SIANG-47K' && m.pricePerPortion === 47000) &&
+    normalized.some((m) => m.code === 'MALAM-47K' && m.pricePerPortion === 47000);
+  if (isExactLegacyDefault) return INITIAL_MENUS;
+  return normalized;
+}
+
+function upgradeSchedulesIfLegacyDefault(rawSchedules: any, menus: any[]): any[] {
+  const sarapanMenu = menus.find((m) => m.id === 'MN-SARAPAN' || /sarapan|pagi/i.test(`${m.name} ${m.code}`));
+  const siangMenu = menus.find((m) => m.id === 'MN-SIANG' || /siang/i.test(`${m.name} ${m.code}`));
+  const malamMenu = menus.find((m) => m.id === 'MN-MALAM' || /malam/i.test(`${m.name} ${m.code}`));
+
+  const base = Array.isArray(rawSchedules) && rawSchedules.length > 0
+    ? rawSchedules
+    : INITIAL_APP_SETTINGS.defaultSchedules;
+
+  const isLegacyPrices =
+    base.some((s: any) => s.id === 'SARAPAN' && Number(s.price) === 25000) &&
+    base.some((s: any) => s.id === 'SIANG' && Number(s.price) === 47000);
+
+  return INITIAL_APP_SETTINGS.defaultSchedules.map((def) => {
+    const existing = base.find((s: any) => s.id === def.id);
+    const matchingMenu =
+      def.id === 'SARAPAN' ? sarapanMenu : def.id === 'SIANG' ? siangMenu : malamMenu;
+    const resolvedPrice =
+      matchingMenu && Number(matchingMenu.pricePerPortion) > 0
+        ? Number(matchingMenu.pricePerPortion)
+        : isLegacyPrices
+        ? def.price
+        : existing && Number(existing.price) > 0
+        ? Number(existing.price)
+        : def.price;
+    return {
+      ...def,
+      ...(existing || {}),
+      label: def.label,
+      price: resolvedPrice,
+    };
+  });
+}
+
+function getFileMtime(filePath: string): number {
+  try {
+    if (fs.existsSync(filePath)) {
+      return fs.statSync(filePath).mtimeMs;
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
+}
 
 function loadStoredSettings() {
   try {
@@ -59,6 +154,32 @@ function getCleanInitialDatabase() {
 
 function normalizeDatabasePayload(db: any) {
   if (!db || typeof db !== 'object') return getCleanInitialDatabase();
+  const menus =
+    Array.isArray(db.menus) && db.menus.length > 0
+      ? upgradeMenusIfLegacyDefault(db.menus)
+      : INITIAL_MENUS;
+  const rooms =
+    Array.isArray(db.rooms) && db.rooms.length > 0
+      ? upgradeRoomsIfLegacy(db.rooms)
+      : INITIAL_ROOMS;
+  const storedSettings = loadStoredSettings() || {};
+  const mergedSettings = {
+    ...INITIAL_APP_SETTINGS,
+    ...storedSettings,
+    ...(db.settings && typeof db.settings === 'object' ? db.settings : {}),
+  };
+  // Keep settings gasWebAppUrl if storedSettings is newer
+  if (
+    storedSettings.updatedAt &&
+    (!mergedSettings.updatedAt || storedSettings.updatedAt > mergedSettings.updatedAt)
+  ) {
+    Object.assign(mergedSettings, storedSettings);
+  }
+  mergedSettings.defaultSchedules = upgradeSchedulesIfLegacyDefault(
+    mergedSettings.defaultSchedules,
+    menus
+  );
+
   return {
     ...db,
     users: normalizeUsersList(db.users),
@@ -68,14 +189,8 @@ function normalizeDatabasePayload(db: any) {
     orders: Array.isArray(db.orders)
       ? db.orders.map(normalizeOrderRecord).filter(Boolean)
       : [],
-    menus:
-      Array.isArray(db.menus) && db.menus.length > 0
-        ? db.menus.map(normalizeMenuRecord).filter(Boolean)
-        : INITIAL_MENUS,
-    rooms:
-      Array.isArray(db.rooms) && db.rooms.length > 0
-        ? db.rooms.map(normalizeRoomRecord).filter(Boolean)
-        : INITIAL_ROOMS,
+    menus,
+    rooms,
     dietTypes:
       Array.isArray(db.dietTypes) && db.dietTypes.length > 0
         ? db.dietTypes.map(normalizeDietRecord).filter(Boolean)
@@ -85,16 +200,21 @@ function normalizeDatabasePayload(db: any) {
         ? db.providers.map(normalizeProviderRecord).filter(Boolean)
         : INITIAL_PROVIDERS,
     auditLogs: Array.isArray(db.auditLogs) ? db.auditLogs : [],
-    settings: {
-      ...INITIAL_APP_SETTINGS,
-      ...(loadStoredSettings() || {}),
-      ...(db.settings && typeof db.settings === 'object' ? db.settings : {}),
-    },
+    settings: mergedSettings,
   };
 }
 
 function loadStoredDatabase() {
-  if (inMemoryDatabase) return inMemoryDatabase;
+  const currentDbMtime = getFileMtime(DB_FILE_PATH);
+  const currentSettingsMtime = getFileMtime(SETTINGS_FILE_PATH);
+
+  if (
+    inMemoryDatabase &&
+    currentDbMtime === lastLoadedDbMtime &&
+    currentSettingsMtime === lastLoadedSettingsMtime
+  ) {
+    return inMemoryDatabase;
+  }
 
   try {
     if (fs.existsSync(DB_FILE_PATH)) {
@@ -102,6 +222,8 @@ function loadStoredDatabase() {
       const parsed = JSON.parse(data);
       if (parsed && typeof parsed === 'object') {
         inMemoryDatabase = normalizeDatabasePayload(parsed);
+        lastLoadedDbMtime = currentDbMtime;
+        lastLoadedSettingsMtime = currentSettingsMtime;
         return inMemoryDatabase;
       }
     }
@@ -119,8 +241,17 @@ function saveStoredDatabase(db: any) {
   inMemoryDatabase = normalized;
   try {
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(normalized, null, 2), 'utf-8');
+    lastLoadedDbMtime = getFileMtime(DB_FILE_PATH);
   } catch {
     // write error fallback
+  }
+  try {
+    if (normalized.settings) {
+      fs.writeFileSync(SETTINGS_FILE_PATH, JSON.stringify(normalized.settings, null, 2), 'utf-8');
+      lastLoadedSettingsMtime = getFileMtime(SETTINGS_FILE_PATH);
+    }
+  } catch {
+    // ignore
   }
   return normalized;
 }
@@ -140,12 +271,12 @@ function mergeGasDatabase(currentDb: any, gasDb: any, activeGasUrl: string) {
 
   const normalizedMenus =
     Array.isArray(gasDb.menus) && gasDb.menus.length > 0
-      ? gasDb.menus.map(normalizeMenuRecord).filter(Boolean)
+      ? upgradeMenusIfLegacyDefault(gasDb.menus)
       : currentDb.menus;
 
   const normalizedRooms =
     Array.isArray(gasDb.rooms) && gasDb.rooms.length > 0
-      ? gasDb.rooms.map(normalizeRoomRecord).filter(Boolean)
+      ? upgradeRoomsIfLegacy(gasDb.rooms)
       : currentDb.rooms;
 
   const normalizedDietTypes =

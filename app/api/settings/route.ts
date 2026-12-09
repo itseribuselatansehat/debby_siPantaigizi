@@ -4,17 +4,13 @@ import path from 'path';
 
 // File path for global persistent settings across all browsers
 const SETTINGS_FILE_PATH = path.join(process.cwd(), 'global-settings.json');
-
-// In-memory fallback
-let inMemorySettings: any = null;
+const DB_FILE_PATH = path.join(process.cwd(), 'global-database.json');
 
 function loadStoredSettings() {
-  if (inMemorySettings) return inMemorySettings;
   try {
     if (fs.existsSync(SETTINGS_FILE_PATH)) {
       const data = fs.readFileSync(SETTINGS_FILE_PATH, 'utf-8');
-      inMemorySettings = JSON.parse(data);
-      return inMemorySettings;
+      return JSON.parse(data);
     }
   } catch {
     // fallback
@@ -23,11 +19,30 @@ function loadStoredSettings() {
 }
 
 function saveStoredSettings(settings: any) {
-  inMemorySettings = settings;
   try {
     fs.writeFileSync(SETTINGS_FILE_PATH, JSON.stringify(settings, null, 2), 'utf-8');
   } catch {
     // write error fallback
+  }
+
+  // Also immediately sync into global-database.json so all polling browsers get the update within 3 seconds
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      const dbRaw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
+      const dbParsed = JSON.parse(dbRaw);
+      if (dbParsed && typeof dbParsed === 'object') {
+        const nowIso = new Date().toISOString();
+        dbParsed.settings = {
+          ...(dbParsed.settings || {}),
+          ...settings,
+          updatedAt: nowIso,
+        };
+        dbParsed.updatedAt = nowIso;
+        fs.writeFileSync(DB_FILE_PATH, JSON.stringify(dbParsed, null, 2), 'utf-8');
+      }
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -67,7 +82,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'Pengaturan Google Apps Script & Google Sheets berhasil disimpan secara global.',
+      message: 'Pengaturan Google Apps Script & Google Sheets berhasil disimpan secara global untuk semua browser.',
       settings: updated,
     });
   } catch (error: any) {

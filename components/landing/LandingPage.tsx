@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { UserProfile, UserRole } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
-import { isValidEmail, isValidGasWebAppUrl, safeString } from '@/lib/data-normalizer';
+import { isValidEmail, safeString } from '@/lib/data-normalizer';
 import {
   Stethoscope,
   HeartPulse,
@@ -14,7 +14,6 @@ import {
   Sparkles,
   Waves,
   FileSpreadsheet,
-  CheckCircle2,
   Lock,
   Compass,
   Anchor,
@@ -23,9 +22,7 @@ import {
   UserCheck,
   KeyRound,
   AlertCircle,
-  RefreshCw,
   UserPlus,
-  Database,
 } from 'lucide-react';
 
 interface LandingPageProps {
@@ -35,7 +32,8 @@ interface LandingPageProps {
 export function LandingPage({ onLoginAsUser }: LandingPageProps) {
   const db = DbStore.getInstance();
   const allUsers = db.getUsers();
-  const settings = db.getSettings();
+  const tariffs = db.getScheduleTariffs();
+  const formatShortK = (val: number) => `${Math.round(val / 1000)}k`;
 
   const [activeLoginMode, setActiveLoginMode] = useState<'QUICK_OPERATIONAL' | 'MANUAL_ADMIN_NUTR'>('QUICK_OPERATIONAL');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('ALL');
@@ -44,12 +42,7 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [manualError, setManualError] = useState('');
 
-  // Spreadsheet Connection & First Admin Bootstrap state (when database has no users yet)
-  const [gasUrlDraft, setGasUrlDraft] = useState<string | null>(null);
-  const gasUrlInput = gasUrlDraft !== null ? gasUrlDraft : settings.gasWebAppUrl || '';
-  const [isSyncingSheet, setIsSyncingSheet] = useState(false);
-  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [showSetupSheetBox, setShowSetupSheetBox] = useState(false);
+  // First Admin Bootstrap state (only shown when database has zero users yet)
   const [showFirstAdminForm, setShowFirstAdminForm] = useState(false);
 
   const [firstAdmin, setFirstAdmin] = useState({
@@ -117,7 +110,7 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
       icon: HeartPulse,
       description: 'Verifikasi klinis diet, penetapan jadwal makan & tarif, serta koordinasi ke penyedia katering.',
       responsibilities: [
-        'Checkbox pemilihan jadwal: Sarapan (25k), Siang (47k), Malam (47k)',
+        `Checkbox pemilihan jadwal: Sarapan (${formatShortK(tariffs.SARAPAN)}), Siang (${formatShortK(tariffs.SIANG)}), Malam (${formatShortK(tariffs.MALAM)})`,
         'Penyusunan menu katering & instruksi diet klinis',
         'Forward rincian pesanan ke WhatsApp katering rekanan',
       ],
@@ -158,53 +151,6 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
         'Rekap tagihan bulanan dan ekspor data audit resmi',
       ],
     },
-  };
-
-  const handleSyncFromSpreadsheet = async (customUrl?: string) => {
-    setSyncFeedback(null);
-    const targetUrl = safeString(customUrl !== undefined ? customUrl : gasUrlInput || settings.gasWebAppUrl);
-
-    if (!targetUrl) {
-      setShowSetupSheetBox(true);
-      setSyncFeedback({
-        type: 'error',
-        message: 'URL Web App Google Apps Script (/exec) belum dikonfigurasi. Masukkan URL Spreadsheet GAS terlebih dahulu.',
-      });
-      return;
-    }
-
-    if (!isValidGasWebAppUrl(targetUrl)) {
-      setShowSetupSheetBox(true);
-      setSyncFeedback({
-        type: 'error',
-        message: 'Format URL Web App GAS tidak valid. Harus diawali https://script.google.com/macros/s/...',
-      });
-      return;
-    }
-
-    setIsSyncingSheet(true);
-    try {
-      const res = await db.pullLiveDatabaseFromGas(targetUrl);
-      if (res.success) {
-        setSyncFeedback({
-          type: 'success',
-          message: res.message,
-        });
-        setShowSetupSheetBox(false);
-      } else {
-        setSyncFeedback({
-          type: 'error',
-          message: res.message,
-        });
-      }
-    } catch (err: any) {
-      setSyncFeedback({
-        type: 'error',
-        message: err?.message || 'Gagal menghubungi server Google Apps Script.',
-      });
-    } finally {
-      setIsSyncingSheet(false);
-    }
   };
 
   const handleCreateFirstAdmin = (e: React.FormEvent) => {
@@ -413,7 +359,9 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
           <div className="pt-8 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-4xl mx-auto text-left">
             <div className="bg-white/10 backdrop-blur-md border border-white/10 p-3.5 rounded-xl">
               <span className="text-[11px] text-teal-200 font-medium block">Tarif Terstandar</span>
-              <p className="text-sm sm:text-base font-bold text-white mt-0.5">Sarapan 25k · Siang 47k · Malam 47k</p>
+              <p className="text-sm sm:text-base font-bold text-white mt-0.5">
+                Sarapan {formatShortK(tariffs.SARAPAN)} · Siang {formatShortK(tariffs.SIANG)} · Malam {formatShortK(tariffs.MALAM)}
+              </p>
             </div>
             <div className="bg-white/10 backdrop-blur-md border border-white/10 p-3.5 rounded-xl">
               <span className="text-[11px] text-teal-200 font-medium block">Integrasi Instan</span>
@@ -545,33 +493,6 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
             </p>
           </div>
 
-          {/* Inline Sync Feedback */}
-          {syncFeedback && (
-            <div
-              className={`max-w-3xl mx-auto p-3.5 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
-                syncFeedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  : 'bg-rose-50 border-rose-300 text-rose-900'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                {syncFeedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />
-                )}
-                <span className="font-semibold">{syncFeedback.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSyncFeedback(null)}
-                className="font-bold text-slate-500 hover:text-slate-800"
-              >
-                ✕
-              </button>
-            </div>
-          )}
-
           {/* Mode Switcher Tabs */}
           <div className="flex items-center justify-center">
             <div className="inline-flex p-1.5 bg-slate-200/80 rounded-2xl border border-slate-300 max-w-xl w-full text-xs font-bold">
@@ -602,163 +523,111 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
             </div>
           </div>
 
-          {/* Empty Database / Spreadsheet Setup Panel */}
-          {(allUsers.length === 0 || showSetupSheetBox) && (
-            <div className="max-w-3xl mx-auto bg-white rounded-3xl border border-teal-200 shadow-lg p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-teal-50 border border-teal-200 text-teal-800 flex items-center justify-center shrink-0">
-                    <Database className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-extrabold text-slate-900">
-                      {allUsers.length === 0
-                        ? 'Database Pengguna Masih Kosong — Hubungkan ke Google Spreadsheet'
-                        : 'Konfigurasi & Tarik Akun Terbaru dari Google Spreadsheet'}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Seluruh akun dummy telah dibersihkan. Aplikasi membaca daftar akun riil langsung dari sheet <code>Users</code> di Spreadsheet Anda.
-                    </p>
-                  </div>
+          {/* Minimal First Admin Setup ONLY when database has zero users yet (Database connection configured inside Admin menu) */}
+          {allUsers.length === 0 && (
+            <div className="max-w-2xl mx-auto bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-slate-600">
+                  <p className="font-bold text-slate-900 text-sm">
+                    Belum Ada Akun Petugas di Server
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Buat akun Administrator perdana untuk masuk, lalu atur koneksi database Google Spreadsheet cukup sekali melalui menu <strong>Admin Pengguna</strong> (otomatis terupdate di semua browser setiap 3 detik).
+                  </p>
                 </div>
-                {allUsers.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSetupSheetBox(false)}
-                    className="text-xs font-bold text-slate-500 hover:text-slate-800 self-end sm:self-auto"
-                  >
-                    Tutup
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFirstAdminForm(!showFirstAdminForm)}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white text-xs font-bold shadow-xs transition whitespace-nowrap"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{showFirstAdminForm ? 'Tutup Form' : 'Buat Akun Admin Perdana'}</span>
+                </button>
               </div>
 
-              {/* Input GAS URL & Pull */}
-              <div className="space-y-2.5">
-                <label className="block text-xs font-bold text-slate-800">
-                  URL Web App Google Apps Script (/exec)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={gasUrlInput}
-                    onChange={(e) => setGasUrlDraft(e.target.value)}
-                    placeholder="https://script.google.com/macros/s/AKfycb.../exec"
-                    className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSyncingSheet}
-                    onClick={() => handleSyncFromSpreadsheet(gasUrlInput)}
-                    className="px-4 py-2.5 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm transition whitespace-nowrap"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                    <span>{isSyncingSheet ? 'Menarik Data...' : 'Simpan & Tarik dari Spreadsheet'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Optional First Admin Bootstrap if Spreadsheet Users is still empty */}
-              {allUsers.length === 0 && (
-                <div className="pt-3 border-t border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-slate-600">
-                      Jika sheet <code>Users</code> di Spreadsheet belum memiliki akun Administrator sama sekali:
-                    </span>
+              {showFirstAdminForm && (
+                <form onSubmit={handleCreateFirstAdmin} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3 text-xs">
+                  {firstAdminError && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{firstAdminError}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Nama Lengkap Admin *</label>
+                      <input
+                        type="text"
+                        value={firstAdmin.name}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, name: e.target.value })}
+                        placeholder="Nama lengkap & gelar"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">NIP / NIK *</label>
+                      <input
+                        type="text"
+                        value={firstAdmin.nipOrNik}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, nipOrNik: e.target.value })}
+                        placeholder="Nomor NIP / NIK resmi"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Email Resmi *</label>
+                      <input
+                        type="email"
+                        value={firstAdmin.email}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, email: e.target.value })}
+                        placeholder="nama@instansi.go.id"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Username</label>
+                      <input
+                        type="text"
+                        value={firstAdmin.username}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, username: e.target.value })}
+                        placeholder="Opsional (otomatis dari email)"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Kata Sandi (Min. 6 Karakter) *</label>
+                      <input
+                        type="password"
+                        value={firstAdmin.password}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, password: e.target.value })}
+                        placeholder="Buat kata sandi kuat"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Nomor WhatsApp</label>
+                      <input
+                        type="tel"
+                        value={firstAdmin.phoneNumber}
+                        onChange={(e) => setFirstAdmin({ ...firstAdmin, phoneNumber: e.target.value })}
+                        placeholder="08xxxxxxxxxx"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end pt-2">
                     <button
-                      type="button"
-                      onClick={() => setShowFirstAdminForm(!showFirstAdminForm)}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 hover:text-teal-950 underline"
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold shadow-sm transition"
                     >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>{showFirstAdminForm ? 'Tutup Form Admin' : 'Buat Akun Admin Perdana'}</span>
+                      Simpan Akun Admin &amp; Masuk
                     </button>
                   </div>
-
-                  {showFirstAdminForm && (
-                    <form onSubmit={handleCreateFirstAdmin} className="mt-4 p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3 text-xs">
-                      {firstAdminError && (
-                        <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 shrink-0" />
-                          <span>{firstAdminError}</span>
-                        </div>
-                      )}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Nama Lengkap Admin *</label>
-                          <input
-                            type="text"
-                            value={firstAdmin.name}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, name: e.target.value })}
-                            placeholder="Nama lengkap & gelar"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
-                            required
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">NIP / NIK *</label>
-                          <input
-                            type="text"
-                            value={firstAdmin.nipOrNik}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, nipOrNik: e.target.value })}
-                            placeholder="Nomor NIP / NIK resmi"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
-                            required
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Email Resmi *</label>
-                          <input
-                            type="email"
-                            value={firstAdmin.email}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, email: e.target.value })}
-                            placeholder="nama@instansi.go.id"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
-                            required
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Username</label>
-                          <input
-                            type="text"
-                            value={firstAdmin.username}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, username: e.target.value })}
-                            placeholder="Opsional (otomatis dari email)"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Kata Sandi (Min. 6 Karakter) *</label>
-                          <input
-                            type="password"
-                            value={firstAdmin.password}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, password: e.target.value })}
-                            placeholder="Buat kata sandi kuat"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
-                            required
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">Nomor WhatsApp</label>
-                          <input
-                            type="tel"
-                            value={firstAdmin.phoneNumber}
-                            onChange={(e) => setFirstAdmin({ ...firstAdmin, phoneNumber: e.target.value })}
-                            placeholder="08xxxxxxxxxx"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex justify-end pt-2">
-                        <button
-                          type="submit"
-                          className="px-4 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold shadow-sm transition"
-                        >
-                          Simpan Akun Admin &amp; Masuk
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                </div>
+                </form>
               )}
             </div>
           )}
@@ -921,33 +790,17 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
                 </div>
               )}
 
-              {/* GAS Sync Quick Status */}
+              {/* Status Database Otomatis (Pengaturan koneksi database hanya di menu Admin Pengguna) */}
               <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 text-slate-600">
                   <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span>
-                    Database Akun Spreadsheet: <strong>{operationalUsers.length} Petugas Operasional Aktif</strong> ({allUsers.length} Total Akun)
+                    Database Akun Aktif: <strong>{operationalUsers.length} Petugas Operasional</strong> ({allUsers.length} Total Akun)
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowSetupSheetBox(!showSetupSheetBox)}
-                    className="text-slate-600 hover:text-teal-900 font-semibold underline text-[11px]"
-                  >
-                    Atur URL GAS
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSyncingSheet}
-                    onClick={() => handleSyncFromSpreadsheet()}
-                    className="text-teal-800 hover:text-teal-950 font-bold inline-flex items-center gap-1.5 transition text-[11px] disabled:opacity-50"
-                    title="Tarik daftar pengguna terbaru langsung dari Google Spreadsheet"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                    <span>{isSyncingSheet ? 'Menarik Data...' : 'Sinkronkan Akun dari Spreadsheet'}</span>
-                  </button>
-                </div>
+                <span className="text-[11px] text-emerald-800 font-semibold">
+                  Auto-refresh otomatis tiap 3 detik · Koneksi DB dikelola dari menu Admin Pengguna
+                </span>
               </div>
             </div>
           )}
@@ -1046,16 +899,9 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
                     Database: <strong>{allUsers.length} Petugas Terdaftar</strong>
                   </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={isSyncingSheet}
-                  onClick={() => handleSyncFromSpreadsheet()}
-                  className="text-teal-800 hover:text-teal-950 font-semibold inline-flex items-center gap-1.5 transition text-[11px] disabled:opacity-50"
-                  title="Tarik daftar pengguna terbaru langsung dari Google Spreadsheet"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSheet ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingSheet ? 'Menarik Data...' : 'Sinkronkan Akun dari GAS'}</span>
-                </button>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Sinkronisasi otomatis setiap 3 detik
+                </span>
               </div>
             </div>
           )}

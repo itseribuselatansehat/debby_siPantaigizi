@@ -176,15 +176,17 @@ export function Navbar({
               >
                 Dashboard
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveModule('orders')}
-                className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
-                  activeModule === 'orders' ? 'text-teal-900 font-bold' : ''
-                }`}
-              >
-                Order Pasien
-              </button>
+              {currentUser.role !== 'PENYEDIA' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('orders')}
+                  className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
+                    activeModule === 'orders' ? 'text-teal-900 font-bold' : ''
+                  }`}
+                >
+                  Order Pasien
+                </button>
+              )}
               {currentUser.role === 'AHLI_GIZI' && (
                 <button
                   type="button"
@@ -207,7 +209,7 @@ export function Navbar({
                   Dapur & Pengiriman
                 </button>
               )}
-              {currentUser.role === 'PJLP_PRAMUSAJI' && (
+              {(currentUser.role === 'PJLP_PRAMUSAJI' || currentUser.role === 'PENYEDIA') && (
                 <button
                   type="button"
                   onClick={() => setActiveModule('receiving')}
@@ -218,24 +220,28 @@ export function Navbar({
                   Penerimaan
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setActiveModule('distribution')}
-                className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
-                  activeModule === 'distribution' ? 'text-teal-900 font-bold' : ''
-                }`}
-              >
-                Distribusi & Etiket
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModule('leftovers')}
-                className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
-                  activeModule === 'leftovers' ? 'text-teal-900 font-bold' : ''
-                }`}
-              >
-                Monitoring Sisa
-              </button>
+              {currentUser.role !== 'PENYEDIA' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('distribution')}
+                    className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
+                      activeModule === 'distribution' ? 'text-teal-900 font-bold' : ''
+                    }`}
+                  >
+                    Distribusi & Etiket
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('leftovers')}
+                    className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
+                      activeModule === 'leftovers' ? 'text-teal-900 font-bold' : ''
+                    }`}
+                  >
+                    Monitoring Sisa
+                  </button>
+                </>
+              )}
               {(currentUser.role === 'AHLI_GIZI' || currentUser.role === 'ADMIN' || currentUser.role === 'PENYEDIA') && (
                 <button
                   type="button"
@@ -245,6 +251,17 @@ export function Navbar({
                   }`}
                 >
                   Rekap Tagihan
+                </button>
+              )}
+              {currentUser.role === 'PENYEDIA' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('reports')}
+                  className={`whitespace-nowrap transition-colors hover:text-teal-800 ${
+                    activeModule === 'reports' ? 'text-teal-900 font-bold' : ''
+                  }`}
+                >
+                  Laporan Bulanan
                 </button>
               )}
             </>

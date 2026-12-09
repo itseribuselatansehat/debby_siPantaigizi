@@ -81,6 +81,49 @@ interface DatabaseState {
   settings: AppSettings;
 }
 
+const LEGACY_ROOM_IDS_CLIENT = new Set([
+  'RM-LT1-BED1',
+  'RM-LT1-BED2',
+  'RM-LT1-BED3',
+  'RM-LT1-BED4',
+  'RM-LT2-L-BED1',
+  'RM-LT2-L-BED2',
+  'RM-LT2-L-BED3',
+  'RM-LT2-P-BED1',
+  'RM-LT2-P-BED2',
+  'RM-LT2-P-BED3',
+  'RM-LT2-A-BED1',
+  'RM-LT2-A-BED2',
+  'RM-LT2-A-BED3',
+]);
+
+const LEGACY_ROOM_NAMES_CLIENT = new Set([
+  'Ruang Rawat Inap Lt. 1',
+  'Ruang Rawat Inap Lt. 2 Laki-laki',
+  'Ruang Rawat Inap Lt. 2 Perempuan',
+  'Ruang Rawat Inap Lt. 2 Anak-anak',
+]);
+
+function normalizeRoomsClient(rawRooms: any[]): typeof INITIAL_ROOMS {
+  const parsed = rawRooms.map(normalizeRoomRecord).filter(Boolean) as typeof INITIAL_ROOMS;
+  if (parsed.length === 0) return INITIAL_ROOMS;
+  const filtered = parsed.filter(
+    (r) => !LEGACY_ROOM_IDS_CLIENT.has(r.id) && !LEGACY_ROOM_NAMES_CLIENT.has(r.room)
+  );
+  return filtered.length > 0 ? filtered : INITIAL_ROOMS;
+}
+
+function normalizeMenusClient(rawMenus: any[]): MenuItem[] {
+  const parsed = rawMenus.map(normalizeMenuRecord).filter(Boolean) as MenuItem[];
+  if (parsed.length === 0) return INITIAL_MENUS;
+  const isLegacyDefault =
+    parsed.length === 3 &&
+    parsed.some((m) => m.code === 'SARAPAN-25K' && m.pricePerPortion === 25000) &&
+    parsed.some((m) => m.code === 'SIANG-47K' && m.pricePerPortion === 47000) &&
+    parsed.some((m) => m.code === 'MALAM-47K' && m.pricePerPortion === 47000);
+  return isLegacyDefault ? INITIAL_MENUS : parsed;
+}
+
 export class DbStore {
   private static instance: DbStore;
   private state: DatabaseState;
@@ -89,8 +132,11 @@ export class DbStore {
   private autoSyncIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private isAutoSyncActive: boolean = true;
   private isSyncingWithGas: boolean = false;
+  private isPollingServer: boolean = false;
   private isHydrated: boolean = false;
   private hasPendingChanges: boolean = false;
+  private lastServerUpdatedAt: string | null = null;
+  private autoRefreshTickCount: number = 0;
   private lastAutoSyncStatus: { success: boolean; message: string; timestamp: string } | null = null;
 
   private constructor() {
@@ -140,10 +186,10 @@ export class DbStore {
       this.state.orders = db.orders.map(normalizeOrderRecord).filter(Boolean) as MealOrder[];
     }
     if (Array.isArray(db.rooms) && db.rooms.length > 0) {
-      this.state.rooms = db.rooms.map(normalizeRoomRecord).filter(Boolean) as typeof INITIAL_ROOMS;
+      this.state.rooms = normalizeRoomsClient(db.rooms);
     }
     if (Array.isArray(db.menus) && db.menus.length > 0) {
-      this.state.menus = db.menus.map(normalizeMenuRecord).filter(Boolean) as MenuItem[];
+      this.state.menus = normalizeMenusClient(db.menus);
     }
     if (Array.isArray(db.dietTypes) && db.dietTypes.length > 0) {
       this.state.dietTypes = db.dietTypes.map(normalizeDietRecord).filter(Boolean) as DietType[];
@@ -160,6 +206,9 @@ export class DbStore {
         ...this.state.settings,
         ...db.settings,
       };
+    }
+    if (typeof db.updatedAt === 'string' && db.updatedAt) {
+      this.lastServerUpdatedAt = db.updatedAt;
     }
   }
 
@@ -236,13 +285,13 @@ export class DbStore {
           ? (JSON.parse(storedPatients).map(normalizePatientRecord).filter(Boolean) as Patient[])
           : [],
         rooms: storedRooms
-          ? (JSON.parse(storedRooms).map(normalizeRoomRecord).filter(Boolean) as typeof INITIAL_ROOMS)
+          ? normalizeRoomsClient(JSON.parse(storedRooms))
           : INITIAL_ROOMS,
         dietTypes: storedDietTypes
           ? (JSON.parse(storedDietTypes).map(normalizeDietRecord).filter(Boolean) as DietType[])
           : INITIAL_DIET_TYPES,
         menus: storedMenus
-          ? (JSON.parse(storedMenus).map(normalizeMenuRecord).filter(Boolean) as MenuItem[])
+          ? normalizeMenusClient(JSON.parse(storedMenus))
           : INITIAL_MENUS,
         providers: storedProviders
           ? (JSON.parse(storedProviders).map(normalizeProviderRecord).filter(Boolean) as Provider[])
@@ -319,15 +368,61 @@ export class DbStore {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ database: payload, syncWithGas: false }),
-      }).catch(() => {
-        // network / offline fallback
-      });
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (json?.updatedAt) {
+            this.lastServerUpdatedAt = json.updatedAt;
+          }
+          if (!isValidGasWebAppUrl(this.state.settings.gasWebAppUrl)) {
+            this.hasPendingChanges = false;
+          }
+        })
+        .catch(() => {
+          // network / offline fallback
+        });
     } catch {
       // ignore
     }
   }
 
-  // --- Auto-Sync to Google Apps Script & Google Sheets ---
+  private async pollServerDatabase(syncWithGas = false) {
+    if (typeof window === 'undefined') return;
+    if (this.isPollingServer || this.isSyncingWithGas || this.hasPendingChanges) return;
+
+    this.isPollingServer = true;
+    try {
+      const endpoint = syncWithGas ? '/api/database?sync=true' : '/api/database';
+      const res = await fetch(endpoint, { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json?.success || !json?.database || typeof json.database !== 'object') return;
+      if (this.hasPendingChanges) return;
+
+      const incomingUpdatedAt = safeString(json.database.updatedAt);
+      const incomingGasUrl = safeString(json.database.settings?.gasWebAppUrl);
+      const currentGasUrl = safeString(this.state.settings.gasWebAppUrl);
+      const hasChange =
+        (incomingUpdatedAt && incomingUpdatedAt !== this.lastServerUpdatedAt) ||
+        incomingGasUrl !== currentGasUrl ||
+        (Array.isArray(json.database.users) && json.database.users.length !== this.state.users.length) ||
+        (Array.isArray(json.database.orders) && json.database.orders.length !== this.state.orders.length) ||
+        (Array.isArray(json.database.patients) && json.database.patients.length !== this.state.patients.length);
+
+      if (hasChange) {
+        this.applyDatabaseSnapshot(json.database);
+        this.restoreCurrentUserFromStorage();
+        this.syncToLocalStorageOnly();
+        this.notify();
+      }
+    } catch {
+      // ignore transient network errors during background poll
+    } finally {
+      this.isPollingServer = false;
+    }
+  }
+
+  // --- Auto-Sync to Google Apps Script & Global Cross-Browser Auto-Refresh (3 Detik) ---
   public isAutoSyncRunning(): boolean {
     return this.isAutoSyncActive;
   }
@@ -355,14 +450,22 @@ export class DbStore {
     }
 
     this.autoSyncIntervalTimer = setInterval(() => {
+      if (!this.isAutoSyncActive) return;
+
       if (
-        this.isAutoSyncActive &&
         this.hasPendingChanges &&
         isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
         !this.isSyncingWithGas
       ) {
         this.triggerBackgroundGasSync(false);
+        return;
       }
+
+      this.autoRefreshTickCount += 1;
+      const shouldAlsoPullGas =
+        isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
+        this.autoRefreshTickCount % 5 === 0;
+      this.pollServerDatabase(shouldAlsoPullGas);
     }, intervalMs);
   }
 
@@ -748,25 +851,22 @@ export class DbStore {
       const isServed = ['DELIVERED_TO_PATIENT', 'CONSUMPTION_RECORDED', 'COMPLETED'].includes(o.status);
       if (isServed) servedCount += (o.billedPortionCount || o.portionCount || 1);
 
-      const schedules = (o.selectedSchedules && o.selectedSchedules.length > 0)
+      const schedules: MealSchedule[] = (o.selectedSchedules && o.selectedSchedules.length > 0)
         ? o.selectedSchedules
         : (o.schedule ? [o.schedule] : ['SIANG']);
 
       const portion = o.billedPortionCount || o.portionCount || 1;
       let orderCost = 0;
       schedules.forEach((sch) => {
+        const schTariff = this.getScheduleTariff(sch);
         if (sch === 'SARAPAN') {
           sarapanCount += portion;
-          orderCost += 25000 * portion;
         } else if (sch === 'SIANG') {
           siangCount += portion;
-          orderCost += 47000 * portion;
         } else if (sch === 'MALAM') {
           malamCount += portion;
-          orderCost += 47000 * portion;
-        } else {
-          orderCost += 25000 * portion;
         }
+        orderCost += schTariff * portion;
       });
 
       totalCost += (o.finalBilledAmount && o.finalBilledAmount > 0) ? o.finalBilledAmount : (o.totalEstimatedPrice || orderCost);
@@ -993,29 +1093,125 @@ export class DbStore {
     return { success: true, message: `Jenis diet ${target.name} berhasil dihapus` };
   }
 
+  // --- Tarif Dinamis Menu Makanan (Sarapan 20rb, Makan Siang 30rb, Makan Malam 30rb, dapat diupdate dari Master Menu) ---
+  public getScheduleTariffs(): { SARAPAN: number; SIANG: number; MALAM: number } {
+    const findPriceFromMenu = (id: string, regex: RegExp): number | null => {
+      const byId = this.state.menus.find((m) => m.id === id && m.pricePerPortion > 0);
+      if (byId) return Number(byId.pricePerPortion);
+      const byPattern = this.state.menus.find(
+        (m) => regex.test(`${m.name} ${m.code}`) && m.pricePerPortion > 0
+      );
+      return byPattern ? Number(byPattern.pricePerPortion) : null;
+    };
+
+    const findPriceFromSchedule = (schId: 'SARAPAN' | 'SIANG' | 'MALAM'): number | null => {
+      const found = this.state.settings?.defaultSchedules?.find((s) => s.id === schId);
+      return found && Number(found.price) > 0 ? Number(found.price) : null;
+    };
+
+    return {
+      SARAPAN: findPriceFromMenu('MN-SARAPAN', /sarapan|pagi/i) ?? findPriceFromSchedule('SARAPAN') ?? 20000,
+      SIANG: findPriceFromMenu('MN-SIANG', /siang/i) ?? findPriceFromSchedule('SIANG') ?? 30000,
+      MALAM: findPriceFromMenu('MN-MALAM', /malam/i) ?? findPriceFromSchedule('MALAM') ?? 30000,
+    };
+  }
+
+  public getScheduleTariff(schedule: MealSchedule): number {
+    const tariffs = this.getScheduleTariffs();
+    if (schedule === 'SARAPAN') return tariffs.SARAPAN;
+    if (schedule === 'SIANG') return tariffs.SIANG;
+    if (schedule === 'MALAM') return tariffs.MALAM;
+    return tariffs.SARAPAN;
+  }
+
+  public getMenuForSchedule(schedule: MealSchedule): MenuItem | undefined {
+    if (schedule === 'SARAPAN') {
+      return (
+        this.state.menus.find((m) => m.id === 'MN-SARAPAN') ||
+        this.state.menus.find((m) => /sarapan|pagi/i.test(`${m.name} ${m.code}`))
+      );
+    }
+    if (schedule === 'SIANG') {
+      return (
+        this.state.menus.find((m) => m.id === 'MN-SIANG') ||
+        this.state.menus.find((m) => /siang/i.test(`${m.name} ${m.code}`))
+      );
+    }
+    if (schedule === 'MALAM') {
+      return (
+        this.state.menus.find((m) => m.id === 'MN-MALAM') ||
+        this.state.menus.find((m) => /malam/i.test(`${m.name} ${m.code}`))
+      );
+    }
+    return undefined;
+  }
+
+  public getDefaultScheduleLabel(schedule: MealSchedule): string {
+    if (schedule === 'SARAPAN') return 'Sarapan';
+    if (schedule === 'SIANG') return 'Makan Siang';
+    if (schedule === 'MALAM') return 'Makan Malam';
+    return 'Selingan Sore';
+  }
+
+  private syncScheduleTariffsFromMenus() {
+    const tariffs = this.getScheduleTariffs();
+    const baseSchedules =
+      Array.isArray(this.state.settings.defaultSchedules) && this.state.settings.defaultSchedules.length > 0
+        ? this.state.settings.defaultSchedules
+        : INITIAL_APP_SETTINGS.defaultSchedules;
+
+    this.state.settings = {
+      ...this.state.settings,
+      defaultSchedules: baseSchedules.map((sch) => {
+        if (sch.id === 'SARAPAN') return { ...sch, price: tariffs.SARAPAN };
+        if (sch.id === 'SIANG') return { ...sch, price: tariffs.SIANG };
+        if (sch.id === 'MALAM') return { ...sch, price: tariffs.MALAM };
+        return sch;
+      }),
+    };
+
+    if (typeof window !== 'undefined') {
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(this.state.settings),
+      }).catch(() => {
+        // ignore
+      });
+    }
+  }
+
   // --- CRUD: Menu Makanan & Tarif ---
   public addMenu(menuData: Omit<MenuItem, 'id'>): { success: boolean; message: string; menu?: MenuItem } {
     const id = `MN-${Date.now().toString().slice(-4)}`;
     const newMenu: MenuItem = { id, ...menuData };
     this.state.menus.push(newMenu);
-    this.logAudit('CREATE_MENU', 'Master Data Menu', id, `Menu baru ${newMenu.name} (Rp ${newMenu.pricePerPortion}) ditambahkan`);
+    this.syncScheduleTariffsFromMenus();
+    this.logAudit('CREATE_MENU', 'Master Data Menu', id, `Menu baru ${newMenu.name} (Rp ${newMenu.pricePerPortion.toLocaleString('id-ID')}) ditambahkan`);
     this.saveState();
-    return { success: true, message: `Menu ${newMenu.name} berhasil ditambahkan`, menu: newMenu };
+    return { success: true, message: `Menu ${newMenu.name} berhasil ditambahkan dan tarif diperbarui di seluruh menu`, menu: newMenu };
   }
 
   public updateMenu(id: string, updates: Partial<MenuItem>): { success: boolean; message: string } {
     const idx = this.state.menus.findIndex((m) => m.id === id);
     if (idx === -1) return { success: false, message: 'Menu tidak ditemukan' };
     this.state.menus[idx] = { ...this.state.menus[idx], ...updates };
-    this.logAudit('UPDATE_MENU', 'Master Data Menu', id, `Menu ${this.state.menus[idx].name} diperbarui`);
+    this.syncScheduleTariffsFromMenus();
+    this.logAudit(
+      'UPDATE_MENU',
+      'Master Data Menu',
+      id,
+      `Menu ${this.state.menus[idx].name} diperbarui (Tarif: Rp ${this.state.menus[idx].pricePerPortion.toLocaleString('id-ID')})`
+    );
     this.saveState();
-    return { success: true, message: 'Data menu makanan berhasil diperbarui' };
+    return { success: true, message: `Data menu ${this.state.menus[idx].name} & tarif berhasil diperbarui di seluruh sistem` };
   }
 
   public deleteMenu(id: string): { success: boolean; message: string } {
     const target = this.state.menus.find((m) => m.id === id);
     if (!target) return { success: false, message: 'Menu tidak ditemukan' };
     this.state.menus = this.state.menus.filter((m) => m.id !== id);
+    this.syncScheduleTariffsFromMenus();
     this.logAudit('DELETE_MENU', 'Master Data Menu', id, `Menu ${target.name} dihapus`);
     this.saveState();
     return { success: true, message: `Menu ${target.name} berhasil dihapus` };
@@ -1093,6 +1289,7 @@ export class DbStore {
   public createOrder(params: {
     serviceDate: string;
     patientId: string;
+    schedule?: MealSchedule;
     portionCount?: number;
     specialClinicalNotes?: string;
     dietaryNotes?: string;
@@ -1108,14 +1305,17 @@ export class DbStore {
 
     const provider = this.state.providers[0];
     const portionCount = params.portionCount || 1;
+    const schedule: MealSchedule = params.schedule || 'SIANG';
+    const matchedMenu = this.getMenuForSchedule(schedule);
+    const unitTariff = this.getScheduleTariff(schedule);
 
     const newOrder: MealOrder = {
       id: orderNumber,
       orderNumber,
       createdAt: nowIso,
       serviceDate: params.serviceDate,
-      schedule: 'SIANG',
-      selectedSchedules: ['SIANG'],
+      schedule,
+      selectedSchedules: [schedule],
       patientId: patient.id,
       patientMrn: patient.mrn,
       patientName: patient.name,
@@ -1127,11 +1327,11 @@ export class DbStore {
       allergies: patient.foodAllergies,
       dietTypeName: params.dietaryNotes || 'Perlu Telaah Diet Gizi',
       texture: 'Biasa',
-      menuId: undefined,
-      menuName: params.dietaryNotes || 'Instruksi Dokter: ' + (params.specialClinicalNotes || 'Diet Seimbang'),
+      menuId: matchedMenu?.id,
+      menuName: matchedMenu?.name || this.getDefaultScheduleLabel(schedule),
       portionCount,
-      pricePerPortionSnapshot: 0,
-      totalEstimatedPrice: 0,
+      pricePerPortionSnapshot: unitTariff,
+      totalEstimatedPrice: unitTariff * portionCount,
       specialClinicalNotes: params.specialClinicalNotes,
       orderedByUserId: this.state.currentUser.id,
       orderedByName: this.state.currentUser.name,
@@ -1204,21 +1404,24 @@ export class DbStore {
     const provider = this.state.providers[0];
     const portionCount = params.portionCount || 1;
 
-    // Hitung tarif resmi: Sarapan 25.000, Siang 47.000, Malam 47.000
-    let unitTariff = 25000;
-    if (params.schedule === 'SARAPAN') unitTariff = 25000;
-    else if (params.schedule === 'SIANG') unitTariff = 47000;
-    else if (params.schedule === 'MALAM') unitTariff = 47000;
-
+    // Hitung tarif dinamis dari Master Menu Makanan & Tarif (default: Sarapan 20.000, Siang 30.000, Malam 30.000)
+    const unitTariff = this.getScheduleTariff(params.schedule);
     const totalCost = unitTariff * portionCount;
+    const matchedMenu = this.getMenuForSchedule(params.schedule);
 
-    const defaultMenu = params.menuName || (
-      params.schedule === 'SARAPAN'
-        ? 'Paket Sarapan Pagi Bergizi'
-        : params.schedule === 'SIANG'
-        ? 'Paket Makan Siang Seimbang'
-        : 'Paket Makan Malam Rawat Inap'
+    // Warisi instruksi diet & catatan ahli gizi terbaru dari order pasien bila sudah ada telaah gizi sebelumnya
+    const latestReviewedOrder = this.state.orders.find(
+      (o) =>
+        o.patientId === patient.id &&
+        o.status !== 'CANCELLED' &&
+        o.status !== 'REJECTED' &&
+        (o.reviewedAt || o.reviewNotes || (o.dietTypeName && o.dietTypeName !== 'Perlu Telaah Diet Gizi'))
     );
+
+    const defaultMenu =
+      params.menuName ||
+      matchedMenu?.name ||
+      this.getDefaultScheduleLabel(params.schedule);
 
     const newOrder: MealOrder = {
       id: orderNumber,
@@ -1236,14 +1439,19 @@ export class DbStore {
       bed: patient.bed,
       medicalDiagnosis: patient.clinicalDiagnosis,
       allergies: patient.foodAllergies,
-      dietTypeName: patient.dietaryRestrictions || 'Diet Makanan Biasa Rawat Inap',
-      texture: 'Biasa',
-      menuId: undefined,
+      dietTypeName:
+        latestReviewedOrder?.dietTypeName ||
+        patient.dietaryRestrictions ||
+        'Diet Makanan Biasa Rawat Inap',
+      texture: latestReviewedOrder?.texture || 'Biasa',
+      menuId: matchedMenu?.id,
       menuName: defaultMenu,
       portionCount,
       pricePerPortionSnapshot: unitTariff,
       totalEstimatedPrice: totalCost,
       specialClinicalNotes: params.notes,
+      reviewNotes: latestReviewedOrder?.reviewNotes,
+      reviewedByName: latestReviewedOrder?.reviewedByName,
       orderedByUserId: this.state.currentUser.id,
       orderedByName: this.state.currentUser.name || 'Dapur Penyedia Katering',
       orderedByRole: this.state.currentUser.role || 'PENYEDIA',
@@ -1355,18 +1563,15 @@ export class DbStore {
     if (params.decision === 'APPROVE') {
       const schedules = params.selectedSchedules && params.selectedSchedules.length > 0
         ? params.selectedSchedules
-        : ['SIANG' as MealSchedule];
+        : [order.schedule || ('SIANG' as MealSchedule)];
 
       order.selectedSchedules = schedules;
       order.schedule = schedules[0]; // primary schedule
 
-      // Standard tariff pricing: Sarapan 25.000, Siang 47.000, Malam 47.000
+      // Tarif dinamis dari Master Menu Makanan & Tarif
       let unitPriceSum = 0;
       schedules.forEach((sch) => {
-        if (sch === 'SARAPAN') unitPriceSum += 25000;
-        else if (sch === 'SIANG') unitPriceSum += 47000;
-        else if (sch === 'MALAM') unitPriceSum += 47000;
-        else unitPriceSum += 25000;
+        unitPriceSum += this.getScheduleTariff(sch);
       });
 
       if (params.menuId) {
@@ -1379,6 +1584,26 @@ export class DbStore {
         }
       } else if (params.menuName) {
         order.menuName = params.menuName;
+      }
+
+      // Pastikan nama menu tidak bertentangan dengan jadwal yang dipilih (mis. pesan Makan Siang tapi menu tertulis "Sarapan")
+      if (schedules.length === 1) {
+        const primary = schedules[0];
+        const currentMenuLower = (order.menuName || '').toLowerCase();
+        const isMismatch =
+          (primary === 'SIANG' && (currentMenuLower === 'sarapan' || currentMenuLower.includes('sarapan'))) ||
+          (primary === 'MALAM' && (currentMenuLower === 'sarapan' || currentMenuLower.includes('sarapan') || currentMenuLower === 'makan siang')) ||
+          (primary === 'SARAPAN' && (currentMenuLower === 'makan siang' || currentMenuLower === 'makan malam'));
+        if (!order.menuName || isMismatch) {
+          const matched = this.getMenuForSchedule(primary);
+          order.menuId = matched?.id || order.menuId;
+          order.menuName = matched?.name || this.getDefaultScheduleLabel(primary);
+        }
+      } else if (schedules.length > 1) {
+        const currentMenuLower = (order.menuName || '').toLowerCase();
+        if (currentMenuLower === 'sarapan' || currentMenuLower === 'makan siang' || currentMenuLower === 'makan malam') {
+          order.menuName = schedules.map((s) => this.getDefaultScheduleLabel(s)).join(' + ');
+        }
       }
 
       if (params.dietTypeName) order.dietTypeName = params.dietTypeName;
@@ -1502,6 +1727,7 @@ export class DbStore {
     orderId: string;
     shippedPortionCount: number;
     courierName: string;
+    shippedSchedule?: MealSchedule;
     notes?: string;
   }): { success: boolean; message?: string } {
     const order = this.getOrderById(params.orderId);
@@ -1512,6 +1738,26 @@ export class DbStore {
     order.courierName = params.courierName;
     order.shippedAt = nowIso;
     order.status = 'IN_DELIVERY';
+
+    // Sinkronkan jadwal makan & nama menu aktual yang dikirim penyedia agar etiket makan selalu akurat
+    if (params.shippedSchedule) {
+      order.schedule = params.shippedSchedule;
+      const matched = this.getMenuForSchedule(params.shippedSchedule);
+      const currentMenuLower = (order.menuName || '').toLowerCase();
+      const isGenericOrMismatch =
+        !order.menuName ||
+        currentMenuLower === 'sarapan' ||
+        currentMenuLower === 'makan siang' ||
+        currentMenuLower === 'makan malam' ||
+        currentMenuLower.includes('sarapan') ||
+        currentMenuLower.includes('makan siang') ||
+        currentMenuLower.includes('makan malam');
+      if (isGenericOrMismatch) {
+        order.menuId = matched?.id || order.menuId;
+        order.menuName = matched?.name || this.getDefaultScheduleLabel(params.shippedSchedule);
+      }
+    }
+
     if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
     order.statusHistory.push(
       {
@@ -1526,11 +1772,11 @@ export class DbStore {
         timestamp: nowIso,
         changedBy: this.state.currentUser.name,
         role: this.state.currentUser.role,
-        reasonOrNotes: `Kurir: ${params.courierName}. Dikirim ke Puskesmas. ${params.notes || ''}`,
+        reasonOrNotes: `Kurir: ${params.courierName}. Jadwal: ${this.getDefaultScheduleLabel(order.schedule)}. Dikirim ke Puskesmas. ${params.notes || ''}`,
       }
     );
 
-    this.logAudit('FOOD_SHIPPED', 'Penyedia Makanan', order.orderNumber, `Makanan dikirim ke Puskesmas. Kurir: ${params.courierName}, Porsi: ${params.shippedPortionCount}`);
+    this.logAudit('FOOD_SHIPPED', 'Penyedia Makanan', order.orderNumber, `Makanan (${this.getDefaultScheduleLabel(order.schedule)}) dikirim ke Puskesmas. Kurir: ${params.courierName}, Porsi: ${params.shippedPortionCount}`);
     this.saveState();
     return { success: true };
   }
@@ -1621,10 +1867,7 @@ export class DbStore {
         : [order.schedule || 'SIANG'];
       unitTariff = 0;
       schedules.forEach((sch) => {
-        if (sch === 'SARAPAN') unitTariff += 25000;
-        else if (sch === 'SIANG') unitTariff += 47000;
-        else if (sch === 'MALAM') unitTariff += 47000;
-        else unitTariff += 25000;
+        unitTariff += this.getScheduleTariff(sch);
       });
       order.pricePerPortionSnapshot = unitTariff;
     }
@@ -1763,10 +2006,7 @@ export class DbStore {
         : [order.schedule || 'SIANG'];
       unitTariff = 0;
       schedules.forEach((sch) => {
-        if (sch === 'SARAPAN') unitTariff += 25000;
-        else if (sch === 'SIANG') unitTariff += 47000;
-        else if (sch === 'MALAM') unitTariff += 47000;
-        else unitTariff += 25000;
+        unitTariff += this.getScheduleTariff(sch);
       });
       order.pricePerPortionSnapshot = unitTariff;
     }

@@ -38,6 +38,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
   const currentUser = db.getCurrentUser();
   const isProvider = currentUser?.role === 'PENYEDIA';
   const settings = db.getSettings();
+  const tariffs = db.getScheduleTariffs();
   const dkiLogo = formatDriveOrDirectImageUrl(settings.dkiLogoUrl) || DEFAULT_DKI_LOGO;
   const kemenkesLogo = formatDriveOrDirectImageUrl(settings.kemenkesLogoUrl) || DEFAULT_KEMENKES_LOGO;
   const [searchQuery, setSearchQuery] = useState('');
@@ -47,7 +48,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
   const [adjustedPortions, setAdjustedPortions] = useState(1);
   const [adjustNotes, setAdjustNotes] = useState('');
 
-  // Official tariff helper: Sarapan 25k, Siang 47k, Malam 47k
+  // Dynamic tariff helper synced with Master Menu Makanan & Tarif
   const getOrderPricing = (order: MealOrder) => {
     const schedules = (order.selectedSchedules && order.selectedSchedules.length > 0)
       ? order.selectedSchedules
@@ -66,15 +67,15 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
       else siangPortions += portions;
     });
 
-    const sarapanAmount = sarapanPortions * 25000;
-    const siangAmount = siangPortions * 47000;
-    const malamAmount = malamPortions * 47000;
+    const sarapanAmount = sarapanPortions * tariffs.SARAPAN;
+    const siangAmount = siangPortions * tariffs.SIANG;
+    const malamAmount = malamPortions * tariffs.MALAM;
     const computedTotal = sarapanAmount + siangAmount + malamAmount;
 
     // Unit rate per 1 complete package of selected schedules
-    const unitPrice = (schedules.includes('SARAPAN') ? 25000 : 0) +
-                      (schedules.includes('SIANG') ? 47000 : 0) +
-                      (schedules.includes('MALAM') ? 47000 : 0) || 47000;
+    const unitPrice = (schedules.includes('SARAPAN') ? tariffs.SARAPAN : 0) +
+                      (schedules.includes('SIANG') ? tariffs.SIANG : 0) +
+                      (schedules.includes('MALAM') ? tariffs.MALAM : 0) || tariffs.SIANG;
 
     const subtotal = order.finalBilledAmount && order.finalBilledAmount > 0
       ? order.finalBilledAmount
@@ -124,9 +125,9 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
   const totalSiangPortions = billableOrders.reduce((sum, o) => sum + getOrderPricing(o).siangPortions, 0);
   const totalMalamPortions = billableOrders.reduce((sum, o) => sum + getOrderPricing(o).malamPortions, 0);
 
-  const totalSarapanAmount = totalSarapanPortions * 25000;
-  const totalSiangAmount = totalSiangPortions * 47000;
-  const totalMalamAmount = totalMalamPortions * 47000;
+  const totalSarapanAmount = totalSarapanPortions * tariffs.SARAPAN;
+  const totalSiangAmount = totalSiangPortions * tariffs.SIANG;
+  const totalMalamAmount = totalMalamPortions * tariffs.MALAM;
 
   const totalBillableAmount = billableOrders.reduce((sum, o) => sum + getOrderPricing(o).subtotal, 0);
   const totalSpjApprovedAmount = billableOrders
@@ -227,42 +228,74 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
   };
 
   const handleExportCSV = () => {
-    const headers = [
-      'No. Order',
-      'Tanggal Pelayanan',
-      'Jadwal',
-      'Penyedia',
-      'Pasien',
-      'No. RM',
-      'Menu',
-      'Diet/Tekstur',
-      'Porsi Disetujui',
-      'Porsi Tertagih',
-      'Harga Satuan (Rp)',
-      'Subtotal (Rp)',
-      'Status Penagihan',
-      'Catatan Koreksi',
-    ];
+    const headers = isProvider
+      ? [
+          'No. Order',
+          'Tanggal Pelayanan',
+          'Jadwal',
+          'Penyedia',
+          'Pasien',
+          'Menu',
+          'Diet/Tekstur',
+          'Porsi Disetujui',
+          'Porsi Tertagih',
+          'Harga Satuan (Rp)',
+          'Subtotal (Rp)',
+          'Status Penagihan',
+          'Catatan Koreksi',
+        ]
+      : [
+          'No. Order',
+          'Tanggal Pelayanan',
+          'Jadwal',
+          'Penyedia',
+          'Pasien',
+          'No. RM',
+          'Menu',
+          'Diet/Tekstur',
+          'Porsi Disetujui',
+          'Porsi Tertagih',
+          'Harga Satuan (Rp)',
+          'Subtotal (Rp)',
+          'Status Penagihan',
+          'Catatan Koreksi',
+        ];
 
     const rows = billableOrders.map((o) => {
       const pricing = getOrderPricing(o);
       const schedules = o.selectedSchedules?.join(', ') || o.schedule;
-      return [
-        `"${o.orderNumber}"`,
-        `"${formatJakartaDate(o.serviceDate)}"`,
-        `"${schedules}"`,
-        `"${o.providerName || '-'}"`,
-        `"${o.patientName}"`,
-        `"${o.patientMrn}"`,
-        `"${o.menuName || o.dietTypeName || '-'}"`,
-        `"${o.dietTypeName} (${o.texture})"`,
-        o.portionCount,
-        pricing.portions,
-        pricing.unitPrice,
-        pricing.subtotal,
-        `"${o.billingStatus || 'MENUNGGU_VERIFIKASI'}"`,
-        `"${o.billingNotes || '-'}"`,
-      ];
+      return isProvider
+        ? [
+            `"${o.orderNumber}"`,
+            `"${formatJakartaDate(o.serviceDate)}"`,
+            `"${schedules}"`,
+            `"${o.providerName || '-'}"`,
+            `"${o.patientName}"`,
+            `"${o.menuName || o.dietTypeName || '-'}"`,
+            `"${o.dietTypeName} (${o.texture})"`,
+            o.portionCount,
+            pricing.portions,
+            pricing.unitPrice,
+            pricing.subtotal,
+            `"${o.billingStatus || 'MENUNGGU_VERIFIKASI'}"`,
+            `"${o.billingNotes || '-'}"`,
+          ]
+        : [
+            `"${o.orderNumber}"`,
+            `"${formatJakartaDate(o.serviceDate)}"`,
+            `"${schedules}"`,
+            `"${o.providerName || '-'}"`,
+            `"${o.patientName}"`,
+            `"${o.patientMrn}"`,
+            `"${o.menuName || o.dietTypeName || '-'}"`,
+            `"${o.dietTypeName} (${o.texture})"`,
+            o.portionCount,
+            pricing.portions,
+            pricing.unitPrice,
+            pricing.subtotal,
+            `"${o.billingStatus || 'MENUNGGU_VERIFIKASI'}"`,
+            `"${o.billingNotes || '-'}"`,
+          ];
     });
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
@@ -362,7 +395,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
         </div>
       )}
 
-      {/* Financial Summary Breakdown per Schedule: Sarapan 25k, Siang 47k, Malam 47k */}
+      {/* Financial Summary Breakdown per Schedule */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 no-print">
         <div className="bg-amber-50/80 p-3.5 rounded-xl border border-amber-200 shadow-sm">
           <div className="flex items-center justify-between text-amber-900 font-semibold text-xs">
@@ -374,7 +407,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
           <p className="text-xl font-extrabold text-amber-950 font-mono mt-1 tabular-nums">
             {formatRupiah(totalSarapanAmount)}
           </p>
-          <span className="text-[10px] text-amber-700 block mt-0.5">Tarif resmi: Rp 25.000 / porsi</span>
+          <span className="text-[10px] text-amber-700 block mt-0.5">Tarif resmi: {formatRupiah(tariffs.SARAPAN)} / porsi</span>
         </div>
 
         <div className="bg-teal-50/80 p-3.5 rounded-xl border border-teal-200 shadow-sm">
@@ -387,7 +420,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
           <p className="text-xl font-extrabold text-teal-950 font-mono mt-1 tabular-nums">
             {formatRupiah(totalSiangAmount)}
           </p>
-          <span className="text-[10px] text-teal-700 block mt-0.5">Tarif resmi: Rp 47.000 / porsi</span>
+          <span className="text-[10px] text-teal-700 block mt-0.5">Tarif resmi: {formatRupiah(tariffs.SIANG)} / porsi</span>
         </div>
 
         <div className="bg-indigo-50/80 p-3.5 rounded-xl border border-indigo-200 shadow-sm">
@@ -400,7 +433,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
           <p className="text-xl font-extrabold text-indigo-950 font-mono mt-1 tabular-nums">
             {formatRupiah(totalMalamAmount)}
           </p>
-          <span className="text-[10px] text-indigo-700 block mt-0.5">Tarif resmi: Rp 47.000 / porsi</span>
+          <span className="text-[10px] text-indigo-700 block mt-0.5">Tarif resmi: {formatRupiah(tariffs.MALAM)} / porsi</span>
         </div>
 
         <div className="bg-slate-900 p-3.5 rounded-xl text-white shadow-sm flex flex-col justify-between">
@@ -596,9 +629,6 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
               ) : (
                 billableOrders.map((order) => {
                   const pricing = getOrderPricing(order);
-                  const displaySchedules = order.selectedSchedules && order.selectedSchedules.length > 0
-                    ? order.selectedSchedules.map((s) => s === 'SARAPAN' ? 'Sarapan (25k)' : s === 'SIANG' ? 'Siang (47k)' : 'Malam (47k)').join(', ')
-                    : (order.schedule === 'SARAPAN' ? 'Sarapan (25k)' : order.schedule === 'SIANG' ? 'Siang (47k)' : 'Malam (47k)');
 
                   return (
                     <tr key={order.id} className="hover:bg-slate-50 transition-colors">
@@ -619,17 +649,17 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
                         <div className="flex flex-wrap gap-1 mt-1">
                           {pricing.sarapanPortions > 0 && (
                             <span className="px-1.5 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[9.5px] font-bold">
-                              Sarapan {pricing.sarapanPortions}x (@25k)
+                              Sarapan {pricing.sarapanPortions}x (@{Math.round(tariffs.SARAPAN / 1000)}rb)
                             </span>
                           )}
                           {pricing.siangPortions > 0 && (
                             <span className="px-1.5 py-0.5 bg-teal-50 text-teal-900 border border-teal-200 rounded text-[9.5px] font-bold">
-                              Siang {pricing.siangPortions}x (@47k)
+                              Siang {pricing.siangPortions}x (@{Math.round(tariffs.SIANG / 1000)}rb)
                             </span>
                           )}
                           {pricing.malamPortions > 0 && (
                             <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-900 border border-indigo-200 rounded text-[9.5px] font-bold">
-                              Malam {pricing.malamPortions}x (@47k)
+                              Malam {pricing.malamPortions}x (@{Math.round(tariffs.MALAM / 1000)}rb)
                             </span>
                           )}
                         </div>
@@ -799,7 +829,12 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
             <div className="p-3 bg-slate-50 rounded-lg space-y-1">
               <p>No. Order: <strong className="font-mono">{selectedOrderForAdjust.orderNumber}</strong></p>
               <p>Pasien: <strong>{selectedOrderForAdjust.patientName}</strong></p>
-              <p>Harga per Porsi Snapshot: <strong className="font-mono">{formatRupiah(selectedOrderForAdjust.pricePerPortionSnapshot)}</strong></p>
+              <p>
+                Harga per Porsi Snapshot:{' '}
+                <strong className="font-mono">
+                  {formatRupiah(selectedOrderForAdjust.pricePerPortionSnapshot || getOrderPricing(selectedOrderForAdjust).unitPrice)}
+                </strong>
+              </p>
             </div>
 
             <form onSubmit={handleSaveAdjust} className="space-y-3">
@@ -815,7 +850,7 @@ export function BillingModule({ orders, onOrderUpdated }: BillingModuleProps) {
                   required
                 />
                 <p className="text-[11px] text-teal-800 font-semibold mt-1">
-                  Total Nilai Baru: {formatRupiah(selectedOrderForAdjust.pricePerPortionSnapshot * adjustedPortions)}
+                  Total Nilai Baru: {formatRupiah((selectedOrderForAdjust.pricePerPortionSnapshot || getOrderPricing(selectedOrderForAdjust).unitPrice) * adjustedPortions)}
                 </p>
               </div>
 

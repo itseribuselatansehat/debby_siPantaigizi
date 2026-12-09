@@ -40,6 +40,7 @@ interface FoodReceivingModuleProps {
 export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingModuleProps) {
   const db = DbStore.getInstance();
   const currentUser = db.getCurrentUser();
+  const isProvider = currentUser?.role === 'PENYEDIA';
   const settings = db.getSettings();
   const dkiLogo = formatDriveOrDirectImageUrl(settings.dkiLogoUrl) || DEFAULT_DKI_LOGO;
   const kemenkesLogo = formatDriveOrDirectImageUrl(settings.kemenkesLogoUrl) || DEFAULT_KEMENKES_LOGO;
@@ -384,7 +385,7 @@ export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingMod
                     <span className="font-mono font-bold text-teal-800">{order.orderNumber}</span>
                     <span className="text-slate-400">·</span>
                     <span className="font-semibold text-slate-900">{order.patientName}</span>
-                    <span className="text-slate-500 font-mono">({order.patientMrn})</span>
+                    {!isProvider && <span className="text-slate-500 font-mono">({order.patientMrn})</span>}
                     <span className="text-slate-400">·</span>
                     <span className="text-slate-700">{order.room} {order.bed}</span>
                   </div>
@@ -436,7 +437,7 @@ export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingMod
                     <span className="font-mono font-bold text-teal-800">{order.orderNumber}</span>
                     <span className="text-slate-400">·</span>
                     <span className="font-semibold text-slate-900">{order.patientName}</span>
-                    <span className="text-slate-500 font-mono">({order.patientMrn})</span>
+                    {!isProvider && <span className="text-slate-500 font-mono">({order.patientMrn})</span>}
                     <span className="text-slate-400">·</span>
                     <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
                       Diterima PJLP
@@ -866,9 +867,14 @@ export function FoodReceivingModule({ orders, onOrderUpdated }: FoodReceivingMod
                       <td className="px-3 py-1.5 font-mono font-bold">{orderForPrintBast.orderNumber}</td>
                     </tr>
                     <tr className="border-b border-slate-200">
-                      <td className="px-3 py-1.5 bg-slate-50 font-semibold border-r border-slate-200">Nama Pasien / No. RM:</td>
+                      <td className="px-3 py-1.5 bg-slate-50 font-semibold border-r border-slate-200">
+                        {isProvider ? 'Nama Pasien:' : 'Nama Pasien / No. RM:'}
+                      </td>
                       <td className="px-3 py-1.5 font-bold">
-                        {orderForPrintBast.patientName} <span className="font-mono text-slate-600 font-normal">({orderForPrintBast.patientMrn})</span>
+                        {orderForPrintBast.patientName}{' '}
+                        {!isProvider && (
+                          <span className="font-mono text-slate-600 font-normal">({orderForPrintBast.patientMrn})</span>
+                        )}
                       </td>
                     </tr>
                     <tr className="border-b border-slate-200">

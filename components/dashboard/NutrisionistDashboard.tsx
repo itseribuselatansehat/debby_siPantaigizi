@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { MealOrder, Patient } from '@/types/nutrition';
+import { DbStore } from '@/lib/db-store';
+import { ORDER_CUTOFF_TIMES } from '@/lib/initial-data';
 import { formatRupiah } from '@/lib/date-utils';
 import {
   Users,
@@ -31,6 +33,8 @@ interface DashboardProps {
 }
 
 export function NutrisionistDashboard({ orders, patients, onNavigate }: DashboardProps) {
+  const db = DbStore.getInstance();
+  const tariffs = db.getScheduleTariffs();
   const [activeChartTab, setActiveChartTab] = useState<'SCHEDULE' | 'COMSTOCK' | 'DIET_TYPES' | 'SOP_QUALITY'>('SCHEDULE');
 
   // Statistics
@@ -47,24 +51,25 @@ export function NutrisionistDashboard({ orders, patients, onNavigate }: Dashboar
   );
 
   const verifiedBillingTotal = orders
-    .filter((o) => o.billingStatus === 'TERVERIFIKASI' || o.status === 'COMPLETED')
-    .reduce((sum, o) => sum + (o.finalBilledAmount || 0), 0);
+    .filter((o) => o.billingStatus === 'TERVERIFIKASI' || o.billingStatus === 'SESUAI_SPJ_KENYATAAN' || o.status === 'COMPLETED')
+    .reduce((sum, o) => sum + (o.finalBilledAmount || o.totalEstimatedPrice || 0), 0);
 
-  // Distribution per schedule (Sarapan: 25k, Siang: 45k, Malam: 45k)
+  // Distribution per schedule (tarif dinamis dari Master Menu & Tarif)
   const sarapanCount = orders.filter(
     (o) => o.schedule === 'SARAPAN' || (o.selectedSchedules && o.selectedSchedules.includes('SARAPAN'))
-  ).length || 1;
+  ).length;
   const siangCount = orders.filter(
     (o) => o.schedule === 'SIANG' || (o.selectedSchedules && o.selectedSchedules.includes('SIANG'))
-  ).length || 3;
+  ).length;
   const malamCount = orders.filter(
     (o) => o.schedule === 'MALAM' || (o.selectedSchedules && o.selectedSchedules.includes('MALAM'))
-  ).length || 2;
+  ).length;
 
   const totalMealPortions = sarapanCount + siangCount + malamCount;
-  const sarapanValue = sarapanCount * 25000;
-  const siangValue = siangCount * 45000;
-  const malamValue = malamCount * 45000;
+  const safeTotalDivisor = Math.max(1, totalMealPortions);
+  const sarapanValue = sarapanCount * tariffs.SARAPAN;
+  const siangValue = siangCount * tariffs.SIANG;
+  const malamValue = malamCount * tariffs.MALAM;
   const totalMealValue = sarapanValue + siangValue + malamValue;
 
   // Diet types breakdown
@@ -312,20 +317,20 @@ export function NutrisionistDashboard({ orders, patients, onNavigate }: Dashboar
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="text-[11px] font-bold uppercase text-sky-800 tracking-wide">
-                      Sarapan Pagi (06:30 WIB)
+                      Sarapan (Batas Order {ORDER_CUTOFF_TIMES.SARAPAN.cutoff})
                     </span>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
                       {sarapanCount} <span className="text-xs font-normal text-slate-500">porsi</span>
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800">
-                    Rp 25.000 / porsi
+                    {formatRupiah(tariffs.SARAPAN)} / porsi
                   </span>
                 </div>
                 <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
                   <div
                     className="bg-sky-500 h-full rounded-full transition-all"
-                    style={{ width: `${Math.round((sarapanCount / totalMealPortions) * 100)}%` }}
+                    style={{ width: `${Math.round((sarapanCount / safeTotalDivisor) * 100)}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">
@@ -339,20 +344,20 @@ export function NutrisionistDashboard({ orders, patients, onNavigate }: Dashboar
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="text-[11px] font-bold uppercase text-teal-800 tracking-wide">
-                      Makan Siang (11:30 WIB)
+                      Makan Siang (Batas Order {ORDER_CUTOFF_TIMES.SIANG.cutoff})
                     </span>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
                       {siangCount} <span className="text-xs font-normal text-slate-500">porsi</span>
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-teal-800">
-                    Rp 45.000 / porsi
+                    {formatRupiah(tariffs.SIANG)} / porsi
                   </span>
                 </div>
                 <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
                   <div
                     className="bg-teal-600 h-full rounded-full transition-all"
-                    style={{ width: `${Math.round((siangCount / totalMealPortions) * 100)}%` }}
+                    style={{ width: `${Math.round((siangCount / safeTotalDivisor) * 100)}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">
@@ -366,20 +371,20 @@ export function NutrisionistDashboard({ orders, patients, onNavigate }: Dashboar
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="text-[11px] font-bold uppercase text-indigo-800 tracking-wide">
-                      Makan Malam (17:30 WIB)
+                      Makan Malam (Batas Order {ORDER_CUTOFF_TIMES.MALAM.cutoff})
                     </span>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
                       {malamCount} <span className="text-xs font-normal text-slate-500">porsi</span>
                     </p>
                   </div>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">
-                    Rp 45.000 / porsi
+                    {formatRupiah(tariffs.MALAM)} / porsi
                   </span>
                 </div>
                 <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
                   <div
                     className="bg-indigo-600 h-full rounded-full transition-all"
-                    style={{ width: `${Math.round((malamCount / totalMealPortions) * 100)}%` }}
+                    style={{ width: `${Math.round((malamCount / safeTotalDivisor) * 100)}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">

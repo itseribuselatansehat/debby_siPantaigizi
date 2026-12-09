@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { MealOrder, MealSchedule, Patient } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { ORDER_CUTOFF_TIMES } from '@/lib/initial-data';
 import { formatJakartaDate, formatRupiah, calculateInpatientStayDay, cleanAndFormatWaPhone, getAppPublicUrl } from '@/lib/date-utils';
 import {
   Truck,
@@ -30,6 +31,7 @@ interface ProviderModuleProps {
 
 export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) {
   const db = DbStore.getInstance();
+  const tariffs = db.getScheduleTariffs();
   const [selectedOrder, setSelectedOrder] = useState<MealOrder | null>(null);
 
   // Tab: Antrean Dapur vs Daftar Pasien Aktif Rawat
@@ -112,7 +114,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
     setShowDirectDispatchModal(false);
     setTargetPatientForDispatch(null);
     onOrderUpdated();
-    alert(`Pengiriman ${directSchedule} untuk pasien ${targetPatientForDispatch.name} (${targetPatientForDispatch.mrn}) berhasil dikirim ke Puskesmas!`);
+    alert(`Pengiriman ${directSchedule} untuk pasien ${targetPatientForDispatch.name} (${targetPatientForDispatch.room} ${targetPatientForDispatch.bed}) berhasil dikirim ke Puskesmas!`);
   };
 
   const handleAcceptOrder = (orderId: string) => {
@@ -139,6 +141,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
     const res = db.providerShipFood({
       orderId: selectedOrder.id,
       shippedPortionCount: shippedPortions,
+      shippedSchedule: shipCategory,
       courierName: courierName.trim(),
       notes: `[Pengiriman ${shipCategory}] ${shippingNotes}`,
     });
@@ -162,7 +165,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
     const message =
       `*PENGIRIMAN MAKANAN PASIEN RAWAT INAP*\n` +
       `Dari Dapur Penyedia (CV Berkah Bahari)\n\n` +
-      `Pasien: *${order.patientName}* (RM: ${order.patientMrn})\n` +
+      `Pasien: *${order.patientName}*\n` +
       `Ruang/Bed: *${order.room} (${order.bed})*\n` +
       `Jadwal: *${order.schedule}*\n` +
       `Menu/Diet: *${order.menuName || order.dietTypeName}*\n` +
@@ -202,7 +205,20 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
           </p>
         </div>
         <div className="bg-emerald-50 text-emerald-800 text-xs px-3 py-1.5 rounded-lg border border-emerald-200 font-semibold">
-          Privasi Medis: Diagnosis pasien disembunyikan
+          Privasi Medis: Diagnosa &amp; No. RM pasien disembunyikan
+        </div>
+      </div>
+
+      {/* Batas Waktu Pemesanan Makanan */}
+      <div className="bg-amber-50/90 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+        <span className="font-bold flex items-center gap-1.5">
+          <Clock className="w-3.5 h-3.5 text-amber-700" />
+          Batas Waktu Pemesanan:
+        </span>
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          <span className="px-2 py-0.5 bg-white border border-amber-200 rounded font-bold">Sarapan: {ORDER_CUTOFF_TIMES.SARAPAN.cutoff} WIB</span>
+          <span className="px-2 py-0.5 bg-white border border-teal-200 rounded font-bold">Makan Siang: {ORDER_CUTOFF_TIMES.SIANG.cutoff} WIB</span>
+          <span className="px-2 py-0.5 bg-white border border-indigo-200 rounded font-bold">Makan Malam: {ORDER_CUTOFF_TIMES.MALAM.cutoff} WIB</span>
         </div>
       </div>
 
@@ -282,24 +298,32 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       </span>
                     </div>
 
-                    {/* Order Specs */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    {/* Order Specs: Diet yang Diberikan & Catatan Ahli Gizi */}
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
                       <div>
                         <span className="text-slate-400 text-[11px] block">Jadwal &amp; Menu:</span>
                         <strong className="text-slate-800">{order.menuName || 'Menu Sesuai Diet'}</strong>
                         <p className="text-[11px] text-teal-800 font-medium">
-                          Jadwal: {order.selectedSchedules?.join(', ') || order.schedule} ({order.texture})
+                          Jadwal: {order.selectedSchedules?.join(', ') || order.schedule}
                         </p>
                       </div>
 
                       <div>
-                        <span className="text-slate-400 text-[11px] block">Pantangan Alergi Bahan:</span>
+                        <span className="text-slate-400 text-[11px] block">Keterangan Diet Diberikan:</span>
+                        <strong className="text-teal-900 block">
+                          {order.dietTypeName || 'Diet Makanan Biasa'}
+                        </strong>
+                        <p className="text-[11px] text-slate-600">Tekstur: <strong>{order.texture || 'Lunak'}</strong></p>
+                      </div>
+
+                      <div>
+                        <span className="text-slate-400 text-[11px] block">Pantangan Alergi &amp; Catatan Ahli Gizi:</span>
                         <p className="font-bold text-rose-700">
-                          {order.allergies.length > 0 ? order.allergies.join(', ') : 'Nihil Alergi'}
+                          Alergi: {order.allergies.length > 0 ? order.allergies.join(', ') : 'Nihil Alergi'}
                         </p>
-                        {order.reviewNotes && (
-                          <p className="text-[11px] text-teal-800 mt-0.5 italic">Catatan Gizi: {order.reviewNotes}</p>
-                        )}
+                        <p className="text-[11px] text-teal-900 bg-teal-50/80 border border-teal-200/70 rounded px-2 py-1 mt-1">
+                          <strong>Catatan Ahli Gizi:</strong> {order.reviewNotes || order.specialClinicalNotes || 'Sajikan hangat dan higienis sesuai preskripsi diet'}
+                        </p>
                       </div>
 
                       <div>
@@ -437,7 +461,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
               </p>
             </div>
             <div className="text-xs text-teal-800 bg-teal-50 px-3 py-1.5 rounded-lg border border-teal-200 font-medium">
-              Tarif Resmi: Sarapan (Rp 25.000) · Siang &amp; Malam (Rp 47.000)
+              Tarif Resmi: Sarapan ({formatRupiah(tariffs.SARAPAN)}) · Siang ({formatRupiah(tariffs.SIANG)}) · Malam ({formatRupiah(tariffs.MALAM)})
             </div>
           </div>
 
@@ -450,6 +474,16 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
               {activeInpatients.map((patient) => {
                 const stayDay = calculateInpatientStayDay(patient.admissionDate);
                 const patientOrders = orders.filter((o) => o.patientId === patient.id);
+                const latestDietOrder =
+                  patientOrders.find((o) => o.reviewedByName && (o.dietTypeName || o.reviewNotes)) ||
+                  patientOrders.find((o) => o.dietTypeName || o.reviewNotes) ||
+                  patientOrders[0];
+                const dietGiven = latestDietOrder?.dietTypeName || patient.dietaryRestrictions || 'Standar Makanan Biasa';
+                const textureGiven = latestDietOrder?.texture || '';
+                const nutritionistNote =
+                  latestDietOrder?.reviewNotes ||
+                  latestDietOrder?.specialClinicalNotes ||
+                  'Belum ada catatan khusus dari Ahli Gizi';
 
                 return (
                   <div
@@ -460,7 +494,6 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-slate-900 text-sm">{patient.name}</span>
-                          <span className="text-[11px] font-mono text-slate-500">({patient.mrn})</span>
                         </div>
                         <p className="text-xs text-slate-600 mt-0.5 font-medium">
                           {patient.room} · Bed: {patient.bed}
@@ -472,26 +505,29 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       </span>
                     </div>
 
-                    <div className="text-xs space-y-1 bg-white p-2.5 rounded-lg border border-slate-100">
+                    <div className="text-xs space-y-1.5 bg-white p-2.5 rounded-lg border border-slate-100">
                       <div className="flex justify-between">
                         <span className="text-slate-500">Tgl Masuk:</span>
                         <span className="font-semibold text-slate-800">{formatJakartaDate(patient.admissionDate)}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Bentuk Makanan:</span>
-                        <span className="font-semibold text-teal-800">{patient.dietaryRestrictions || 'Standar Makanan Biasa'}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Diet yang Diberikan:</span>
+                        <span className="font-bold text-teal-800 text-right">
+                          {dietGiven}{textureGiven ? ` (${textureGiven})` : ''}
+                        </span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Pantangan Alergi:</span>
-                        <span className="font-bold text-rose-700">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Pantangan Alergi:</span>
+                        <span className="font-bold text-rose-700 text-right">
                           {patient.foodAllergies && patient.foodAllergies.length > 0 ? patient.foodAllergies.join(', ') : 'Nihil'}
                         </span>
                       </div>
-                      {patient.clinicalDiagnosis && (
-                        <p className="text-[11px] text-slate-500 italic pt-1 border-t border-slate-100">
-                          Diagnosis: {patient.clinicalDiagnosis}
+                      <div className="pt-1.5 border-t border-slate-100">
+                        <span className="text-[10.5px] font-semibold text-teal-900 block">Catatan Ahli Gizi:</span>
+                        <p className="text-[11px] text-slate-700 bg-teal-50/60 px-2 py-1 rounded border border-teal-100 mt-0.5">
+                          {nutritionistNote}
                         </p>
-                      )}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
@@ -510,7 +546,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                           <Sun className="w-3 h-3" />
                           <span>Sarapan</span>
                         </div>
-                        <span className="text-[10px] text-amber-100 block font-mono">Rp 25.000</span>
+                        <span className="text-[10px] text-amber-100 block font-mono">{formatRupiah(tariffs.SARAPAN)}</span>
                       </button>
 
                       <button
@@ -522,7 +558,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                           <Sunset className="w-3 h-3" />
                           <span>Makan Siang</span>
                         </div>
-                        <span className="text-[10px] text-teal-100 block font-mono">Rp 47.000</span>
+                        <span className="text-[10px] text-teal-100 block font-mono">{formatRupiah(tariffs.SIANG)}</span>
                       </button>
 
                       <button
@@ -534,7 +570,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                           <Moon className="w-3 h-3" />
                           <span>Makan Malam</span>
                         </div>
-                        <span className="text-[10px] text-indigo-100 block font-mono">Rp 47.000</span>
+                        <span className="text-[10px] text-indigo-100 block font-mono">{formatRupiah(tariffs.MALAM)}</span>
                       </button>
                     </div>
                   </div>
@@ -689,26 +725,38 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
               </button>
             </div>
 
-            <div className="p-3 bg-teal-50/70 border border-teal-200 rounded-xl space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-900">{targetPatientForDispatch.name}</span>
-                <span className="font-mono text-slate-600">{targetPatientForDispatch.mrn}</span>
-              </div>
-              <p className="text-slate-600">
-                Ruangan: <strong>{targetPatientForDispatch.room} ({targetPatientForDispatch.bed})</strong>
-              </p>
-              <div className="flex items-center justify-between pt-1 text-[11px]">
-                <span className="text-amber-800 font-bold">
-                  Hari ke-{calculateInpatientStayDay(targetPatientForDispatch.admissionDate)} Rawat Inap
-                </span>
-                <span className="text-teal-800 font-medium">Diet: {targetPatientForDispatch.dietaryRestrictions || 'Standar Makanan Biasa'}</span>
-              </div>
-              {targetPatientForDispatch.foodAllergies && targetPatientForDispatch.foodAllergies.length > 0 && (
-                <p className="text-rose-700 font-bold text-[11px]">
-                  Alergi: {targetPatientForDispatch.foodAllergies.join(', ')}
-                </p>
-              )}
-            </div>
+            {(() => {
+              const ptOrders = orders.filter((o) => o.patientId === targetPatientForDispatch.id);
+              const latestOrder =
+                ptOrders.find((o) => o.reviewedByName && (o.dietTypeName || o.reviewNotes)) ||
+                ptOrders.find((o) => o.dietTypeName || o.reviewNotes) ||
+                ptOrders[0];
+              return (
+                <div className="p-3 bg-teal-50/70 border border-teal-200 rounded-xl space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900">{targetPatientForDispatch.name}</span>
+                    <span className="text-amber-800 font-bold text-[11px]">
+                      Hari ke-{calculateInpatientStayDay(targetPatientForDispatch.admissionDate)} Rawat
+                    </span>
+                  </div>
+                  <p className="text-slate-600">
+                    Ruangan: <strong>{targetPatientForDispatch.room} ({targetPatientForDispatch.bed})</strong>
+                  </p>
+                  <p className="text-teal-900 text-[11px]">
+                    Diet Diberikan: <strong>{latestOrder?.dietTypeName || targetPatientForDispatch.dietaryRestrictions || 'Standar Makanan Biasa'}</strong>
+                    {latestOrder?.texture ? ` (${latestOrder.texture})` : ''}
+                  </p>
+                  <p className="text-slate-700 text-[11px]">
+                    Catatan Ahli Gizi: <strong>{latestOrder?.reviewNotes || latestOrder?.specialClinicalNotes || '-'}</strong>
+                  </p>
+                  {targetPatientForDispatch.foodAllergies && targetPatientForDispatch.foodAllergies.length > 0 && (
+                    <p className="text-rose-700 font-bold text-[11px]">
+                      Alergi: {targetPatientForDispatch.foodAllergies.join(', ')}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             <form onSubmit={handleSubmitDirectDispatch} className="space-y-3">
               <div>
@@ -727,7 +775,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       <Sun className="w-3.5 h-3.5 text-amber-600" />
                       <span>Sarapan</span>
                     </div>
-                    <span className="text-[10px] text-amber-700 block font-mono mt-0.5">Rp 25.000</span>
+                    <span className="text-[10px] text-amber-700 block font-mono mt-0.5">{formatRupiah(tariffs.SARAPAN)}</span>
                   </button>
 
                   <button
@@ -743,7 +791,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       <Sunset className="w-3.5 h-3.5 text-teal-600" />
                       <span>Siang</span>
                     </div>
-                    <span className="text-[10px] text-teal-700 block font-mono mt-0.5">Rp 47.000</span>
+                    <span className="text-[10px] text-teal-700 block font-mono mt-0.5">{formatRupiah(tariffs.SIANG)}</span>
                   </button>
 
                   <button
@@ -759,7 +807,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                       <Moon className="w-3.5 h-3.5 text-indigo-600" />
                       <span>Malam</span>
                     </div>
-                    <span className="text-[10px] text-indigo-700 block font-mono mt-0.5">Rp 47.000</span>
+                    <span className="text-[10px] text-indigo-700 block font-mono mt-0.5">{formatRupiah(tariffs.MALAM)}</span>
                   </button>
                 </div>
               </div>
@@ -780,7 +828,7 @@ export function ProviderModule({ orders, onOrderUpdated }: ProviderModuleProps) 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Nilai Tagihan</label>
                   <div className="px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-lg font-mono font-bold text-teal-800 text-xs">
-                    {formatRupiah((directSchedule === 'SARAPAN' ? 25000 : 47000) * directPortion)}
+                    {formatRupiah(db.getScheduleTariff(directSchedule) * directPortion)}
                   </div>
                 </div>
               </div>

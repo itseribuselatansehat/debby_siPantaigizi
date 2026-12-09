@@ -268,7 +268,7 @@ export function normalizePatientRecord(raw: any, index = 0): Patient | null {
     name: name || `Pasien ${index + 1}`,
     gender,
     birthDate: safeDateOnlyString(raw.birthDate) || '1980-01-01',
-    room: safeString(raw.room) || 'Ruang Rawat Inap Lt. 1',
+    room: safeString(raw.room) || 'Ruang Ranap Lt. 1',
     bed: safeString(raw.bed) || 'Bed 01',
     admissionDate: safeDateOnlyString(raw.admissionDate) || safeDateOnlyString(new Date()),
     dischargeDate: safeDateOnlyString(raw.dischargeDate) || undefined,

@@ -26,6 +26,7 @@ import {
 import {
   printPatientDeliveryInNewTab,
   printThermalEtiket80mm,
+  resolveEtiketScheduleAndMenu,
   formatDriveOrDirectImageUrl,
   DEFAULT_DKI_LOGO,
   DEFAULT_KEMENKES_LOGO,
@@ -160,9 +161,14 @@ export function PatientDistributionModule({ orders, onOrderUpdated }: PatientDis
                     <span className="text-slate-400">·</span>
                     <span className="font-bold text-purple-900">{order.room} ({order.bed})</span>
                   </div>
-                  <p className="text-slate-600">
-                    Menu: <strong>{order.menuName}</strong> ({order.texture}) · Jadwal: <strong>{order.schedule}</strong>
-                  </p>
+                  {(() => {
+                    const resolved = resolveEtiketScheduleAndMenu(order);
+                    return (
+                      <p className="text-slate-600">
+                        Menu: <strong>{resolved.menuLabel}</strong> ({order.texture}) · Jadwal: <strong>{resolved.scheduleLabel}</strong>
+                      </p>
+                    );
+                  })()}
                   <p className="text-rose-700 font-medium text-[11px]">
                     Pantangan / Alergen: {order.allergies.length > 0 ? order.allergies.join(', ') : 'Nihil Alergi'}
                   </p>
@@ -223,9 +229,14 @@ export function PatientDistributionModule({ orders, onOrderUpdated }: PatientDis
                       Tersaji ke Pasien
                     </span>
                   </div>
-                  <p className="text-slate-600">
-                    Ruang: <strong>{order.room} {order.bed}</strong> · Menu: <strong>{order.menuName}</strong> ({order.texture}) · Jadwal: <strong>{order.schedule}</strong>
-                  </p>
+                  {(() => {
+                    const resolved = resolveEtiketScheduleAndMenu(order);
+                    return (
+                      <p className="text-slate-600">
+                        Ruang: <strong>{order.room} {order.bed}</strong> · Menu: <strong>{resolved.menuLabel}</strong> ({order.texture}) · Jadwal: <strong>{resolved.scheduleLabel}</strong>
+                      </p>
+                    );
+                  })()}
                   <p className="text-[11px] text-slate-400">
                     Penerima: <strong>{order.recipientSignature?.signerName || order.patientName}</strong> ({order.recipientSignature?.signerRole || 'Pasien'}) · Tgl: {order.deliveredToPatientAt ? formatJakartaDateTime(order.deliveredToPatientAt) : formatJakartaDate(order.serviceDate)}
                   </p>
@@ -460,40 +471,43 @@ export function PatientDistributionModule({ orders, onOrderUpdated }: PatientDis
                 </p>
               </div>
 
-              <div className="space-y-1 text-[11px] leading-tight">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <span className="text-[9px] text-slate-500 uppercase">Nama Pasien:</span>
-                    <p className="font-extrabold text-xs text-black">{orderForEtiket.patientName}</p>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[9px] text-slate-500 uppercase">No. RM:</span>
-                    <p className="font-mono font-bold text-xs">{orderForEtiket.patientMrn}</p>
-                  </div>
-                </div>
+              {(() => {
+                const resolvedEtiket = resolveEtiketScheduleAndMenu(orderForEtiket);
+                return (
+                  <div className="space-y-1 text-[11px] leading-tight">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <span className="text-[9px] text-slate-500 uppercase">Nama Pasien:</span>
+                        <p className="font-extrabold text-xs text-black">{orderForEtiket.patientName}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9px] text-slate-500 uppercase">No. RM:</span>
+                        <p className="font-mono font-bold text-xs">{orderForEtiket.patientMrn}</p>
+                      </div>
+                    </div>
 
-                <div className="flex justify-between items-center py-0.5 border-y border-slate-200">
-                  <span>Ruang / Kamar: <strong>{orderForEtiket.room} ({orderForEtiket.bed})</strong></span>
-                  <span className="font-bold uppercase text-[10px] px-1.5 py-0.5 bg-black text-white rounded">
-                    {orderForEtiket.schedule}
-                  </span>
-                </div>
+                    <div className="flex justify-between items-center py-0.5 border-y border-slate-200">
+                      <span>Ruang / Kamar: <strong>{orderForEtiket.room} ({orderForEtiket.bed})</strong></span>
+                      <span className="font-bold uppercase text-[10px] px-1.5 py-0.5 bg-black text-white rounded">
+                        {resolvedEtiket.scheduleLabel}
+                      </span>
+                    </div>
 
-                <div className="pt-0.5">
-                  <span className="text-[9px] text-slate-500 uppercase">Jenis Diet & Tekstur:</span>
-                  <p className="font-bold text-black">{orderForEtiket.dietTypeName} ({orderForEtiket.texture})</p>
-                </div>
+                    <div className="pt-0.5">
+                      <span className="text-[9px] text-slate-500 uppercase">Jenis Diet &amp; Tekstur:</span>
+                      <p className="font-bold text-black">{orderForEtiket.dietTypeName} ({orderForEtiket.texture})</p>
+                    </div>
 
-                <div>
-                  <span className="text-[9px] text-slate-500 uppercase">Menu Makanan:</span>
-                  <p className="font-medium text-black">{orderForEtiket.menuName}</p>
-                </div>
+                    <div>
+                      <span className="text-[9px] text-slate-500 uppercase">Menu Makanan:</span>
+                      <p className="font-medium text-black">{resolvedEtiket.menuLabel}</p>
+                    </div>
 
-                {orderForEtiket.allergies && orderForEtiket.allergies.length > 0 && (
-                  <div className="p-1 bg-red-100 border border-red-300 rounded text-[10px] font-bold text-red-900">
-                    PERINGATAN ALERGI: {orderForEtiket.allergies.join(', ').toUpperCase()}
-                  </div>
-                )}
+                    {orderForEtiket.allergies && orderForEtiket.allergies.length > 0 && (
+                      <div className="p-1 bg-red-100 border border-red-300 rounded text-[10px] font-bold text-red-900">
+                        PERINGATAN ALERGI: {orderForEtiket.allergies.join(', ').toUpperCase()}
+                      </div>
+                    )}
 
                 <div className="flex justify-between items-end pt-1.5 border-t border-slate-200 text-[9px] text-slate-600">
                   <div>
@@ -506,6 +520,8 @@ export function PatientDistributionModule({ orders, onOrderUpdated }: PatientDis
                   </div>
                 </div>
               </div>
+                );
+              })()}
             </div>
 
             <div className="flex flex-col sm:flex-row items-center justify-between pt-3 border-t border-slate-100 no-print gap-2">

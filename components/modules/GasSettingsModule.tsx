@@ -33,7 +33,9 @@ export function GasSettingsModule() {
   const db = DbStore.getInstance();
   const settings = db.getSettings();
 
-  const [gasUrl, setGasUrl] = useState(settings.gasWebAppUrl || '');
+  const [gasUrlDraft, setGasUrlDraft] = useState<string | null>(null);
+  const gasUrl = gasUrlDraft !== null ? gasUrlDraft : settings.gasWebAppUrl || '';
+  const setGasUrl = (val: string) => setGasUrlDraft(val);
   const [spreadsheetId, setSpreadsheetId] = useState(settings.spreadsheetId || '');
   const [driveFolderId, setDriveFolderId] = useState(settings.googleDriveFolderId || TARGET_GOOGLE_DRIVE_FOLDER_ID);
   const [dkiLogoUrl, setDkiLogoUrl] = useState(settings.dkiLogoUrl || DEFAULT_DKI_LOGO);

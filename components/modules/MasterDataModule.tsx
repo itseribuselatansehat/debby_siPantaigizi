@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { DbStore } from '@/lib/db-store';
 import { formatRupiah } from '@/lib/date-utils';
-import { deriveSafeUsername, isValidEmail, safeString } from '@/lib/data-normalizer';
+import { deriveSafeUsername, isValidEmail, isValidGasWebAppUrl, safeString } from '@/lib/data-normalizer';
 import {
   DietType,
   MenuItem,
@@ -63,6 +63,8 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
   const [newGeneratedPassword, setNewGeneratedPassword] = useState('');
   const [passwordCopied, setPasswordCopied] = useState(false);
   const [isSyncingUsers, setIsSyncingUsers] = useState(false);
+  const [adminGasUrlDraft, setAdminGasUrlDraft] = useState<string | null>(null);
+  const [isSavingGasConnection, setIsSavingGasConnection] = useState(false);
 
   // User Form
   const [userFormData, setUserFormData] = useState({
@@ -82,9 +84,9 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
   const [editingRoom, setEditingRoom] = useState<{ id: string; room: string; bed: string; type: string } | null>(null);
   const [roomFormData, setRoomFormData] = useState({
-    room: 'Ruang Rawat Inap Lt. 1',
+    room: 'Ruang Ranap Lt. 1',
     bed: '',
-    type: 'Rawat Inap Terpadu',
+    type: 'Rawat Inap Lt. 1',
   });
 
   // 3. Diet Modals
@@ -107,7 +109,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
     dietCategoryName: 'Menu Standar Rawat Inap',
     texture: 'Lunak / Biasa',
     componentsText: '',
-    pricePerPortion: 47000,
+    pricePerPortion: 30000,
     contractReference: '027/SPK-GIZI/PKM-KSS/2026',
     activeFrom: '2026-01-01',
   });
@@ -143,6 +145,8 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
   const rooms = db.getRooms();
   const providers = db.getProviders();
   const currentUser = db.getCurrentUser();
+  const settings = db.getSettings();
+  const adminGasUrlValue = adminGasUrlDraft !== null ? adminGasUrlDraft : settings.gasWebAppUrl || '';
 
   // Role Metadata
   const roleDisplayInfo: Record<UserRole, { label: string; badgeClass: string }> = {
@@ -329,12 +333,42 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
     }
   };
 
+  const handleSaveAndConnectGasDatabase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = safeString(adminGasUrlValue);
+    if (!cleanUrl) {
+      showNotification('URL Web App Google Apps Script (/exec) wajib diisi.', 'error');
+      return;
+    }
+    if (!isValidGasWebAppUrl(cleanUrl)) {
+      showNotification('Format URL GAS tidak valid. Harus diawali https://script.google.com/macros/s/...', 'error');
+      return;
+    }
+
+    setIsSavingGasConnection(true);
+    try {
+      db.updateSettings({ gasWebAppUrl: cleanUrl, autoSyncGas: true });
+      const res = await db.pullLiveDatabaseFromGas(cleanUrl);
+      if (res.success) {
+        setAdminGasUrlDraft(null);
+        showNotification('Koneksi database Google Spreadsheet berhasil disimpan secara global & otomatis terupdate di semua browser setiap 3 detik!');
+        refresh();
+      } else {
+        showNotification(`URL GAS tersimpan global, namun penarikan awal gagal: ${res.message}`, 'error');
+      }
+    } catch (err: any) {
+      showNotification('Gagal menghubungkan ke Google Apps Script: ' + (err?.message || ''), 'error');
+    } finally {
+      setIsSavingGasConnection(false);
+    }
+  };
+
   // --- Handlers: Rooms & Beds ---
   const handleOpenAddRoom = () => {
     setRoomFormData({
-      room: 'Ruang Rawat Inap Lt. 1',
+      room: 'Ruang Ranap Lt. 1',
       bed: `Bed 0${rooms.length + 1}`,
-      type: 'Rawat Inap Terpadu',
+      type: 'Rawat Inap Lt. 1',
     });
     setShowAddRoomModal(true);
   };
@@ -456,7 +490,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       dietCategoryName: 'Menu Standar Rawat Inap',
       texture: 'Lunak / Biasa',
       componentsText: 'Nasi, Lauk Hewani Segar, Lauk Nabati, Sayur Bening, Buah Musim',
-      pricePerPortion: 47000,
+      pricePerPortion: 30000,
       contractReference: '027/SPK-GIZI/PKM-KSS/2026',
       activeFrom: '2026-01-01',
     });
@@ -785,49 +819,74 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       {/* ================= TAB 1: USERS & ROLES ================= */}
       {activeTab === 'USERS' && (
         <div className="space-y-4">
-          {/* GAS Database Sync Banner */}
-          <div className="bg-gradient-to-r from-teal-50 via-sky-50 to-emerald-50 border border-teal-200/80 rounded-xl p-3.5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0 shadow-xs">
-                <Database className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-teal-950">Database Akun Pengguna Terintegrasi GAS</span>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[10px] border border-emerald-300">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                    Sheet: Users
-                  </span>
+          {/* GAS Database Connection & Sync Banner (Sekali Setting dari Admin Pengguna — Auto-Refresh 3 Detik Semua Browser) */}
+          <div className="bg-gradient-to-r from-teal-50 via-sky-50 to-emerald-50 border border-teal-200/80 rounded-xl p-4 space-y-3 text-xs shadow-xs">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Database className="w-5 h-5" />
                 </div>
-                <p className="text-[11px] text-teal-800/80 mt-0.5">
-                  Seluruh akun petugas tersimpan permanen di Google Spreadsheet. Akun uji coba/demo telah ditiadakan untuk menjaga keamanan data.
-                </p>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-teal-950">Koneksi Database Google Spreadsheet (Global Semua Browser)</span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[10px] border border-emerald-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                      Auto-Refresh 3 Detik
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-teal-800/80 mt-0.5">
+                    Cukup sekali setting URL Google Apps Script di menu Admin Pengguna ini — otomatis tersimpan di server dan memperbarui seluruh browser lain setiap 3 detik tanpa reload.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={handlePullUsersFromGas}
+                  disabled={isSyncingUsers || isSavingGasConnection}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-teal-300 hover:bg-teal-50 text-teal-900 rounded-lg text-xs font-semibold shadow-xs transition disabled:opacity-60"
+                  title="Tarik data akun pengguna paling mutakhir langsung dari Google Spreadsheet"
+                >
+                  <CloudDownload className={`w-3.5 h-3.5 text-teal-700 ${isSyncingUsers ? 'animate-bounce' : ''}`} />
+                  <span>Tarik dari Spreadsheet</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePushUsersToGas}
+                  disabled={isSyncingUsers || isSavingGasConnection}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold shadow-xs transition disabled:opacity-60"
+                  title="Kirim dan sinkronkan pembaruan akun ke Google Apps Script sekarang"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" />
+                  <span>Kirim &amp; Sinkronkan</span>
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-              <button
-                type="button"
-                onClick={handlePullUsersFromGas}
-                disabled={isSyncingUsers}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-teal-300 hover:bg-teal-50 text-teal-900 rounded-lg text-xs font-semibold shadow-xs transition disabled:opacity-60"
-                title="Tarik data akun pengguna paling mutakhir langsung dari Google Spreadsheet"
+            {currentUser.role === 'ADMIN' && (
+              <form
+                onSubmit={handleSaveAndConnectGasDatabase}
+                className="pt-3 border-t border-teal-200/70 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
               >
-                <CloudDownload className={`w-3.5 h-3.5 text-teal-700 ${isSyncingUsers ? 'animate-bounce' : ''}`} />
-                <span>Tarik dari Spreadsheet</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePushUsersToGas}
-                disabled={isSyncingUsers}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold shadow-xs transition disabled:opacity-60"
-                title="Kirim dan sinkronkan pembaruan akun ke Google Apps Script sekarang"
-              >
-                <CloudUpload className="w-3.5 h-3.5" />
-                <span>Kirim & Sinkronkan</span>
-              </button>
-            </div>
+                <input
+                  type="url"
+                  value={adminGasUrlValue}
+                  onChange={(e) => setAdminGasUrlDraft(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                  className="flex-1 px-3 py-2 bg-white border border-teal-300 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
+                />
+                <button
+                  type="submit"
+                  disabled={isSavingGasConnection}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-800 hover:bg-teal-900 disabled:opacity-60 text-white rounded-lg text-xs font-bold shadow-xs transition whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSavingGasConnection ? 'animate-spin' : ''}`} />
+                  <span>{isSavingGasConnection ? 'Menghubungkan...' : 'Simpan & Hubungkan Database'}</span>
+                </button>
+              </form>
+            )}
           </div>
 
           {/* Filter Bar */}
@@ -1307,7 +1366,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     type="text"
                     value={userFormData.unitOrWard}
                     onChange={(e) => setUserFormData({ ...userFormData, unitOrWard: e.target.value })}
-                    placeholder="Contoh: Ruang Rawat Inap Lt. 2"
+                    placeholder="Contoh: Ruang Ranap Lt. 1"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                   />
                 </div>
@@ -1501,10 +1560,11 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-medium"
                   required
                 >
-                  <option value="Ruang Rawat Inap Lt. 1">Ruang Rawat Inap Lt. 1</option>
-                  <option value="Ruang Rawat Inap Lt. 2 Laki-laki">Ruang Rawat Inap Lt. 2 Laki-laki</option>
-                  <option value="Ruang Rawat Inap Lt. 2 Perempuan">Ruang Rawat Inap Lt. 2 Perempuan</option>
-                  <option value="Ruang Rawat Inap Lt. 2 Anak-anak">Ruang Rawat Inap Lt. 2 Anak-anak</option>
+                  <option value="Ruang Ranap Lt. 1">Ruang Ranap Lt. 1</option>
+                  <option value="Ruang Nifas Lt. 1">Ruang Nifas Lt. 1</option>
+                  <option value="Ruang Ranap Laki² lt. 2">Ruang Ranap Laki² lt. 2</option>
+                  <option value="Ruang Ranap Perempuan lt. 2">Ruang Ranap Perempuan lt. 2</option>
+                  <option value="Ruang Ranap Anak lt. 2">Ruang Ranap Anak lt. 2</option>
                 </select>
               </div>
 
@@ -1707,7 +1767,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     type="number"
                     value={menuFormData.pricePerPortion}
                     onChange={(e) => setMenuFormData({ ...menuFormData, pricePerPortion: Number(e.target.value) })}
-                    placeholder="25000 / 47000"
+                    placeholder="20000 / 30000"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs font-extrabold text-teal-900"
                     required
                   />
@@ -1723,7 +1783,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     type="text"
                     value={menuFormData.code}
                     onChange={(e) => setMenuFormData({ ...menuFormData, code: e.target.value })}
-                    placeholder="SARAPAN-25K / SIANG-47K"
+                    placeholder="SARAPAN-20K / SIANG-30K / MALAM-30K"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs"
                   />
                 </div>

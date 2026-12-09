@@ -837,6 +837,13 @@ export function printPatientMealHistoryInNewTab(
     .filter((o) => o.patientId === patient.id && o.status !== 'CANCELLED' && o.status !== 'REJECTED')
     .sort((a, b) => (a.serviceDate > b.serviceDate ? 1 : -1));
 
+  // Dynamic tariffs from settings.defaultSchedules array (fallback 20k / 30k / 30k)
+  const scheduleList = Array.isArray(settings?.defaultSchedules) ? settings.defaultSchedules : [];
+  const sarapanTariff = Number(scheduleList.find((s) => s.id === 'SARAPAN')?.price) || 20000;
+  const siangTariff = Number(scheduleList.find((s) => s.id === 'SIANG')?.price) || 30000;
+  const malamTariff = Number(scheduleList.find((s) => s.id === 'MALAM')?.price) || 30000;
+  const formatRb = (v: number) => `${Math.round(v / 1000)}rb`;
+
   // Compute frequencies
   let sarapanCount = 0;
   let siangCount = 0;
@@ -857,15 +864,15 @@ export function printPatientMealHistoryInNewTab(
     schedules.forEach((sch) => {
       if (sch === 'SARAPAN') {
         sarapanCount += portion;
-        orderCost += 25000 * portion;
+        orderCost += sarapanTariff * portion;
       } else if (sch === 'SIANG') {
         siangCount += portion;
-        orderCost += 47000 * portion;
+        orderCost += siangTariff * portion;
       } else if (sch === 'MALAM') {
         malamCount += portion;
-        orderCost += 47000 * portion;
+        orderCost += malamTariff * portion;
       } else {
-        orderCost += 25000 * portion;
+        orderCost += sarapanTariff * portion;
       }
     });
 
@@ -896,15 +903,23 @@ export function printPatientMealHistoryInNewTab(
         const portion = o.billedPortionCount || o.portionCount || 1;
         let itemCost = 0;
         schedules.forEach((s) => {
-          if (s === 'SARAPAN') itemCost += 25000 * portion;
-          else if (s === 'SIANG') itemCost += 47000 * portion;
-          else if (s === 'MALAM') itemCost += 47000 * portion;
-          else itemCost += 25000 * portion;
+          if (s === 'SARAPAN') itemCost += sarapanTariff * portion;
+          else if (s === 'SIANG') itemCost += siangTariff * portion;
+          else if (s === 'MALAM') itemCost += malamTariff * portion;
+          else itemCost += sarapanTariff * portion;
         });
         const finalCost = (o.finalBilledAmount && o.finalBilledAmount > 0)
           ? o.finalBilledAmount
           : (o.totalEstimatedPrice && o.totalEstimatedPrice > 0 ? o.totalEstimatedPrice : itemCost);
-        const scheduleStr = schedules.map(s => s === 'SARAPAN' ? 'Sarapan (25k)' : s === 'SIANG' ? 'Siang (47k)' : 'Malam (47k)').join(', ');
+        const scheduleStr = schedules
+          .map((s) =>
+            s === 'SARAPAN'
+              ? `Sarapan (${formatRb(sarapanTariff)})`
+              : s === 'SIANG'
+              ? `Siang (${formatRb(siangTariff)})`
+              : `Malam (${formatRb(malamTariff)})`
+          )
+          .join(', ');
         const mealStayDay = calculateInpatientStayDay(patient.admissionDate, o.serviceDate);
 
         return `
@@ -921,7 +936,7 @@ export function printPatientMealHistoryInNewTab(
             </td>
             <td style="padding: 6px 8px; text-align: center; font-mono; font-weight: 600;">${tempTxt}</td>
             <td style="padding: 6px 8px; text-align: center; font-weight: 700;">${portion} porsi</td>
-            <td style="padding: 6px 8px; text-align: right; font-family: monospace; font-weight: 700;">Rp ${formatRupiah(finalCost)}</td>
+            <td style="padding: 6px 8px; text-align: right; font-family: monospace; font-weight: 700;">${formatRupiah(finalCost)}</td>
             <td style="padding: 6px 8px; text-align: center;">
               <span style="display:inline-block; padding: 2px 6px; font-size: 10px; border-radius: 4px; font-weight: 600; background: ${isDelivered ? '#ecfdf5' : '#fef3c7'}; color: ${isDelivered ? '#065f46' : '#92400e'}; border: 1px solid ${isDelivered ? '#a7f3d0' : '#fde68a'};">
                 ${leftoverTxt}
@@ -990,24 +1005,24 @@ export function printPatientMealHistoryInNewTab(
     <div class="section-title" style="margin-top: 14px;">II. RINGKASAN FREKUENSI ASUPAN MAKAN SELAMA DIRAWAT</div>
     <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px;">
       <div style="background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center;">
-        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Sarapan Pagi (25K)</div>
+        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Sarapan Pagi (${formatRb(sarapanTariff)})</div>
         <div style="font-size: 18px; font-weight: 800; color: #d97706; margin: 4px 0;">${sarapanCount}x</div>
-        <div style="font-size: 10px; font-family: monospace; color: #475569;">Rp ${formatRupiah(sarapanCount * 25000)}</div>
+        <div style="font-size: 10px; font-family: monospace; color: #475569;">${formatRupiah(sarapanCount * sarapanTariff)}</div>
       </div>
       <div style="background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center;">
-        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Makan Siang (47K)</div>
+        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Makan Siang (${formatRb(siangTariff)})</div>
         <div style="font-size: 18px; font-weight: 800; color: #0f766e; margin: 4px 0;">${siangCount}x</div>
-        <div style="font-size: 10px; font-family: monospace; color: #475569;">Rp ${formatRupiah(siangCount * 47000)}</div>
+        <div style="font-size: 10px; font-family: monospace; color: #475569;">${formatRupiah(siangCount * siangTariff)}</div>
       </div>
       <div style="background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center;">
-        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Makan Malam (47K)</div>
+        <div style="font-size: 10px; color: #64748b; font-weight: 700; text-transform: uppercase;">Makan Malam (${formatRb(malamTariff)})</div>
         <div style="font-size: 18px; font-weight: 800; color: #4338ca; margin: 4px 0;">${malamCount}x</div>
-        <div style="font-size: 10px; font-family: monospace; color: #475569;">Rp ${formatRupiah(malamCount * 47000)}</div>
+        <div style="font-size: 10px; font-family: monospace; color: #475569;">${formatRupiah(malamCount * malamTariff)}</div>
       </div>
       <div style="background: #0f766e; color: #ffffff; border-radius: 8px; padding: 10px; text-align: center;">
         <div style="font-size: 10px; color: #ccfbf1; font-weight: 700; text-transform: uppercase;">Total Porsi &amp; Biaya</div>
         <div style="font-size: 18px; font-weight: 800; color: #ffffff; margin: 4px 0;">${sarapanCount + siangCount + malamCount} Porsi</div>
-        <div style="font-size: 10px; font-family: monospace; color: #99f6e4; font-weight: 700;">Rp ${formatRupiah(totalCost)}</div>
+        <div style="font-size: 10px; font-family: monospace; color: #99f6e4; font-weight: 700;">${formatRupiah(totalCost)}</div>
       </div>
     </div>
 
@@ -1076,6 +1091,58 @@ export function printPatientMealHistoryInNewTab(
 }
 
 /**
+ * Pastikan jadwal makan & keterangan menu pada etiket selalu sinkron dengan pesanan aktual
+ * (contoh: pesan Makan Siang selalu keluar MAKAN SIANG & menu siang, tidak pernah keluar Sarapan)
+ */
+export function resolveEtiketScheduleAndMenu(order: MealOrder): {
+  effectiveSchedule: string;
+  scheduleLabel: string;
+  menuLabel: string;
+} {
+  const rawSched = String(order.schedule || '').toUpperCase().trim();
+  const validSchedules = ['SARAPAN', 'SIANG', 'MALAM', 'SORE'];
+  let effectiveSchedule = validSchedules.includes(rawSched) ? rawSched : '';
+
+  if (!effectiveSchedule && order.selectedSchedules && order.selectedSchedules.length > 0) {
+    effectiveSchedule = String(order.selectedSchedules[0] || 'SIANG').toUpperCase().trim();
+  }
+  if (!effectiveSchedule) {
+    effectiveSchedule = 'SIANG';
+  }
+
+  const labelMap: Record<string, string> = {
+    SARAPAN: 'SARAPAN PAGI',
+    SIANG: 'MAKAN SIANG',
+    MALAM: 'MAKAN MALAM',
+    SORE: 'SNACK SORE',
+  };
+  const scheduleLabel = labelMap[effectiveSchedule] || effectiveSchedule;
+
+  const rawMenu = String(order.menuName || '').trim();
+  const lowerMenu = rawMenu.toLowerCase();
+  const dietFallback = order.dietTypeName || 'Diet Standar';
+
+  let menuLabel = rawMenu;
+  const isContradictorySiang = effectiveSchedule === 'SIANG' && (lowerMenu.includes('sarapan') || lowerMenu.includes('pagi') || lowerMenu.includes('malam'));
+  const isContradictoryMalam = effectiveSchedule === 'MALAM' && (lowerMenu.includes('sarapan') || lowerMenu.includes('pagi') || lowerMenu.includes('siang'));
+  const isContradictorySarapan = effectiveSchedule === 'SARAPAN' && (lowerMenu.includes('siang') || lowerMenu.includes('malam'));
+
+  if (!menuLabel || isContradictorySiang || isContradictoryMalam || isContradictorySarapan) {
+    if (effectiveSchedule === 'SARAPAN') {
+      menuLabel = `Paket Sarapan Pagi (${dietFallback})`;
+    } else if (effectiveSchedule === 'SIANG') {
+      menuLabel = `Paket Makan Siang (${dietFallback})`;
+    } else if (effectiveSchedule === 'MALAM') {
+      menuLabel = `Paket Makan Malam (${dietFallback})`;
+    } else {
+      menuLabel = `Paket ${scheduleLabel} (${dietFallback})`;
+    }
+  }
+
+  return { effectiveSchedule, scheduleLabel, menuLabel };
+}
+
+/**
  * Cetak Etiket Stiker Makanan Wadah Pasien Khusus Printer Thermal Ukuran 80mm x 80mm
  */
 export function printThermalEtiket80mm(order: MealOrder, settings: AppSettings) {
@@ -1085,9 +1152,8 @@ export function printThermalEtiket80mm(order: MealOrder, settings: AppSettings) 
   const nowFormatted = formatJakartaDateTime(now.toISOString());
   const serviceDateFormatted = formatJakartaDate(order.serviceDate);
 
-  const schedulesText = order.selectedSchedules && order.selectedSchedules.length > 0
-    ? order.selectedSchedules.map((s) => (s === 'SARAPAN' ? 'Sarapan' : s === 'SIANG' ? 'Siang' : 'Malam')).join(', ')
-    : order.schedule;
+  const resolvedEtiket = resolveEtiketScheduleAndMenu(order);
+  const schedulesText = resolvedEtiket.scheduleLabel;
 
   const allergyWarning = order.allergies && order.allergies.length > 0
     ? `<div class="thermal-allergy">⚠️ ALERGI: ${order.allergies.join(', ').toUpperCase()}</div>`
@@ -1317,7 +1383,7 @@ export function printThermalEtiket80mm(order: MealOrder, settings: AppSettings) 
     <div class="diet-box">
       <div class="diet-label">Preskripsi Diet &amp; Tekstur:</div>
       <div class="diet-val">${order.dietTypeName} (${order.texture})</div>
-      <div class="menu-name">Menu: ${order.menuName || 'Sesuai Preskripsi Gizi'}</div>
+      <div class="menu-name">Menu: ${resolvedEtiket.menuLabel}</div>
     </div>
 
     ${allergyWarning}

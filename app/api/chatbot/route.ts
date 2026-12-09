@@ -31,10 +31,13 @@ export async function POST(req: NextRequest) {
 
     const lowerQuery = message.toLowerCase();
 
-    // 1. FILTER PRIVASI KETAT: Periksa jika ada indikasi menanyakan NIK, Nama Pasien, atau Diagnosa Medis
+    // 1. FILTER PRIVASI KETAT: Periksa jika ada indikasi menanyakan NIK, Nama Pasien, No RM, atau Diagnosa Medis
     const isAskingPatientIdentity =
       lowerQuery.includes('nik') ||
       lowerQuery.includes('ktp') ||
+      lowerQuery.includes('no rm') ||
+      lowerQuery.includes('nomor rm') ||
+      lowerQuery.includes('rekam medis') ||
       lowerQuery.includes('nama pasien') ||
       lowerQuery.includes('siapa pasien') ||
       lowerQuery.includes('nama lengkap pasien') ||
@@ -48,7 +51,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         reply:
-          'Mohon maaf, sesuai kebijakan privasi dan Undang-Undang Perlindungan Data Pribadi serta Standar Rekam Medis Pasien, saya **TIDAK DAPAT** memberikan informasi mengenai **NIK, Nama Pasien, maupun Diagnosa Medis Pasien**.\n\nSaya dapat membantu Anda memberikan data agregat lainnya seperti **jumlah pasien rawat inap, total dan rincian tagihan, kapasitas kamar, tarif porsi, jadwal distribusi makanan, maupun statistik sisa makan Comstock**.',
+          'Mohon maaf, sesuai kebijakan privasi dan Undang-Undang Perlindungan Data Pribadi serta Standar Rekam Medis Pasien, saya **TIDAK DAPAT** memberikan informasi mengenai **NIK, No. RM, Nama Pasien, maupun Diagnosa Medis Pasien**.\n\nSaya dapat membantu Anda memberikan data agregat lainnya seperti **jumlah pasien rawat inap, total dan rincian tagihan, kapasitas kamar, tarif porsi, batas waktu order, jadwal distribusi makanan, maupun statistik sisa makan Comstock**.',
         isPrivacyRefusal: true,
       });
     }
@@ -62,25 +65,59 @@ export async function POST(req: NextRequest) {
     const providers = Array.isArray(db.providers) ? db.providers : [];
     const settings = db.settings || {};
 
+    // Tarif dinamis dari settings / menus (default 20rb / 30rb / 30rb)
+    const defaultSchedules = Array.isArray(settings.defaultSchedules) ? settings.defaultSchedules : [];
+    const getScheduleSettingPrice = (id: string) =>
+      Number(defaultSchedules.find((s: any) => s?.id === id)?.price) || 0;
+    const sarapanMenu = menus.find((m: any) => m.mealSchedule === 'SARAPAN' || String(m.name || '').toLowerCase().includes('sarapan'));
+    const siangMenu = menus.find((m: any) => m.mealSchedule === 'SIANG' || String(m.name || '').toLowerCase().includes('siang'));
+    const malamMenu = menus.find((m: any) => m.mealSchedule === 'MALAM' || String(m.name || '').toLowerCase().includes('malam'));
+    const sarapanTariff = Number(sarapanMenu?.pricePerPortion) || getScheduleSettingPrice('SARAPAN') || 20000;
+    const siangTariff = Number(siangMenu?.pricePerPortion) || getScheduleSettingPrice('SIANG') || 30000;
+    const malamTariff = Number(malamMenu?.pricePerPortion) || getScheduleSettingPrice('MALAM') || 30000;
+
     // Hitung statistik agregat (TANPA NIK, NAMA, ATAU DIAGNOSA)
     const totalPatients = patients.length;
-    const activeInpatients = patients.filter((p: any) => p.status === 'RAWAT_INAP').length;
-    const dischargedPatients = patients.filter((p: any) => p.status === 'PULANG').length;
+    const activeInpatients = patients.filter((p: any) => p.status !== 'DISCHARGED' && p.status !== 'PULANG').length;
+    const dischargedPatients = patients.filter((p: any) => p.status === 'DISCHARGED' || p.status === 'PULANG').length;
 
     // Hitung total tagihan
-    const totalBilledAmount = orders.reduce((sum: number, o: any) => sum + (Number(o.price) || 0), 0);
-    const completedOrders = orders.filter((o: any) => o.status === 'DELIVERED_TO_PATIENT').length;
-    const pendingOrders = orders.filter((o: any) => o.status !== 'DELIVERED_TO_PATIENT' && o.status !== 'CANCELLED').length;
+    const billableOrders = orders.filter((o: any) => o.status !== 'CANCELLED' && o.status !== 'REJECTED');
+    const totalBilledAmount = billableOrders.reduce(
+      (sum: number, o: any) => sum + (Number(o.finalBilledAmount) || Number(o.totalEstimatedPrice) || Number(o.price) || 0),
+      0
+    );
+    const completedOrders = orders.filter((o: any) =>
+      ['DELIVERED_TO_PATIENT', 'CONSUMPTION_RECORDED', 'COMPLETED'].includes(o.status)
+    ).length;
+    const pendingOrders = orders.filter(
+      (o: any) => !['DELIVERED_TO_PATIENT', 'CONSUMPTION_RECORDED', 'COMPLETED', 'CANCELLED', 'REJECTED'].includes(o.status)
+    ).length;
     const cancelledOrders = orders.filter((o: any) => o.status === 'CANCELLED').length;
 
     // Rincian per jadwal makan
-    const breakfastOrders = orders.filter((o: any) => o.mealCategory === 'SARAPAN').length;
-    const lunchOrders = orders.filter((o: any) => o.mealCategory === 'SIANG').length;
-    const dinnerOrders = orders.filter((o: any) => o.mealCategory === 'MALAM').length;
+    const breakfastOrders = billableOrders.filter(
+      (o: any) => o.schedule === 'SARAPAN' || (Array.isArray(o.selectedSchedules) && o.selectedSchedules.includes('SARAPAN'))
+    ).length;
+    const lunchOrders = billableOrders.filter(
+      (o: any) => o.schedule === 'SIANG' || (Array.isArray(o.selectedSchedules) && o.selectedSchedules.includes('SIANG'))
+    ).length;
+    const dinnerOrders = billableOrders.filter(
+      (o: any) => o.schedule === 'MALAM' || (Array.isArray(o.selectedSchedules) && o.selectedSchedules.includes('MALAM'))
+    ).length;
 
     // Rincian kamar
-    const totalRooms = rooms.length;
-    const occupiedRooms = new Set(patients.filter((p: any) => p.status === 'RAWAT_INAP').map((p: any) => p.roomBed)).size;
+    const totalRooms = rooms.length || 8;
+    const occupiedRooms = new Set(
+      patients
+        .filter((p: any) => p.status !== 'DISCHARGED' && p.status !== 'PULANG')
+        .map((p: any) => `${p.room || ''} ${p.bed || ''}`.trim())
+        .filter(Boolean)
+    ).size;
+
+    const roomListText = rooms.length > 0
+      ? rooms.map((r: any) => `- ${r.room || r.roomName || 'Ruang Ranap'} (${r.bed || r.bedNumber || 'Bed 01'})`).join('\n')
+      : `- Ruang Ranap Lt. 1 (Bed 01)\n- Ruang Nifas Lt. 1 (Bed 01)\n- Ruang Ranap Laki² lt. 2 (Bed 01 & Bed 02)\n- Ruang Ranap Perempuan lt. 2 (Bed 01 & Bed 02)\n- Ruang Ranap Anak lt. 2 (Bed 01 & Bed 02)`;
 
     // Susun Ringkasan Data Aman (Privasi Sanitized)
     const sanitizedContext = `
@@ -96,25 +133,27 @@ Instansi: ${settings.puskesmasName || 'Puskesmas Kepulauan Seribu Selatan'}
 
 2. STATISTIK TAGIHAN & PESANAN MAKAN:
 - Total Nominal Tagihan Terbit: Rp ${totalBilledAmount.toLocaleString('id-ID')}
-- Total Porsi Pesanan Makan: ${orders.length} porsi
-- Porsi Selesai Diterima Pasien: ${completedOrders} porsi
-- Porsi Sedang Dalam Proses/Pengiriman: ${pendingOrders} porsi
-- Porsi Dibatalkan (misal karena pasien pulang): ${cancelledOrders} porsi
-- Rincian Jadwal Makan: Sarapan (${breakfastOrders} porsi), Makan Siang (${lunchOrders} porsi), Makan Malam (${dinnerOrders} porsi)
-- Standar Tarif Kontrak: Sarapan Rp 25.000, Makan Siang Rp 47.000, Makan Malam Rp 47.000
+- Total Pesanan Makan Aktif: ${billableOrders.length} transaksi
+- Pesanan Selesai Diterima Pasien: ${completedOrders} transaksi
+- Pesanan Sedang Dalam Proses/Pengiriman: ${pendingOrders} transaksi
+- Pesanan Dibatalkan: ${cancelledOrders} transaksi
+- Rincian Jadwal Makan: Sarapan (${breakfastOrders}), Makan Siang (${lunchOrders}), Makan Malam (${dinnerOrders})
+- Standar Tarif Kontrak Aktif: Sarapan Rp ${sarapanTariff.toLocaleString('id-ID')}, Makan Siang Rp ${siangTariff.toLocaleString('id-ID')}, Makan Malam Rp ${malamTariff.toLocaleString('id-ID')}
+- Batas Waktu Pemesanan Makanan: Sarapan 05.00 WIB, Makan Siang 11.00 WIB, Makan Malam 16.00 WIB
 
-3. KAPASITAS KAMAR & TEMPAT TIDUR:
+3. KAPASITAS KAMAR & TEMPAT TIDUR (${totalRooms} Bed):
 - Total Tempat Tidur Tersedia: ${totalRooms} bed
 - Tempat Tidur Terisi Saat Ini: ${occupiedRooms} bed
 - Tempat Tidur Kosong: ${Math.max(0, totalRooms - occupiedRooms)} bed
-- Ruang Rawat: Ruang Rawat Inap Lt. 1, Ruang Rawat Inap Lt. 2 Laki-laki, Ruang Rawat Inap Lt. 2 Perempuan, Ruang Rawat Inap Lt. 2 Anak-anak
+- Daftar Ruang Rawat Inap:
+${roomListText}
 
 4. REKANAN PENYEDIA KATERING:
 ${providers.map((pr: any) => `- ${pr.name} (Kontrak: ${pr.contractNumber || 'Aktif'})`).join('\n') || '- CV Berkah Bahari Boga Mandiri'}
 
 5. INTEGRASI:
 - Google Drive Folder ID: 1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk
-- Status Sinkronisasi: Database global persisten & otomatis tersambung Google Spreadsheet
+- Status Sinkronisasi: Database global persisten & auto-refresh setiap 3 detik di semua browser
 `.trim();
 
     // 3. Gunakan Gemini API jika GEMINI_API_KEY tersedia
@@ -165,15 +204,17 @@ ${sanitizedContext}
     // 4. Heuristic Fallback (Menjawab akurat bahkan jika offline / tanpa API Key)
     let fallbackReply = '';
     if (lowerQuery.includes('pasien')) {
-      fallbackReply = `📊 **Statistik Pasien Rawat Inap SI PANTAI GIZI:**\n\n- **Pasien Rawat Inap Aktif:** ${activeInpatients} orang\n- **Pasien Sudah Pulang:** ${dischargedPatients} orang\n- **Total Pasien Terdaftar:** ${totalPatients} orang\n\n*(Catatan Privasi: Sesuai regulasi rekam medis, rincian identitas nama lengkap, NIK, dan diagnosa pasien tidak ditampilkan).*`;
+      fallbackReply = `📊 **Statistik Pasien Rawat Inap SI PANTAI GIZI:**\n\n- **Pasien Rawat Inap Aktif:** ${activeInpatients} orang\n- **Pasien Sudah Pulang:** ${dischargedPatients} orang\n- **Total Pasien Terdaftar:** ${totalPatients} orang\n\n*(Catatan Privasi: Sesuai regulasi rekam medis, rincian identitas nama lengkap, NIK, No. RM, dan diagnosa pasien tidak ditampilkan).*`;
     } else if (lowerQuery.includes('tagihan') || lowerQuery.includes('biaya') || lowerQuery.includes('tarif')) {
-      fallbackReply = `💰 **Informasi Tagihan & Tarif Gizi Puskesmas Kepulauan Seribu Selatan:**\n\n- **Total Nominal Tagihan:** Rp ${totalBilledAmount.toLocaleString('id-ID')}\n- **Total Porsi Pesanan:** ${orders.length} porsi\n- **Porsi Selesai Diterima Pasien:** ${completedOrders} porsi\n- **Rincian Tarif Kontrak:**\n  1. Sarapan: **Rp 25.000 / porsi**\n  2. Makan Siang: **Rp 47.000 / porsi**\n  3. Makan Malam: **Rp 47.000 / porsi**`;
+      fallbackReply = `💰 **Informasi Tagihan & Tarif Gizi Puskesmas Kepulauan Seribu Selatan:**\n\n- **Total Nominal Tagihan:** Rp ${totalBilledAmount.toLocaleString('id-ID')}\n- **Total Pesanan Makan:** ${billableOrders.length} transaksi\n- **Pesanan Selesai Diterima Pasien:** ${completedOrders} transaksi\n- **Rincian Tarif Kontrak Aktif:**\n  1. Sarapan: **Rp ${sarapanTariff.toLocaleString('id-ID')} / porsi** (Batas order 05.00 WIB)\n  2. Makan Siang: **Rp ${siangTariff.toLocaleString('id-ID')} / porsi** (Batas order 11.00 WIB)\n  3. Makan Malam: **Rp ${malamTariff.toLocaleString('id-ID')} / porsi** (Batas order 16.00 WIB)`;
     } else if (lowerQuery.includes('kamar') || lowerQuery.includes('bed') || lowerQuery.includes('ruang')) {
-      fallbackReply = `🛏️ **Kapasitas Ruang & Tempat Tidur:**\n\n- **Total Bed Tersedia:** ${totalRooms} bed\n- **Bed Terisi Saat Ini:** ${occupiedRooms} bed\n- **Bed Kosong:** ${Math.max(0, totalRooms - occupiedRooms)} bed\n\n**Daftar Ruang Rawat:**\n1. Ruang Rawat Inap Lt. 1\n2. Ruang Rawat Inap Lt. 2 Laki-laki\n3. Ruang Rawat Inap Lt. 2 Perempuan\n4. Ruang Rawat Inap Lt. 2 Anak-anak`;
+      fallbackReply = `🛏️ **Kapasitas Ruang & Tempat Tidur:**\n\n- **Total Bed Tersedia:** ${totalRooms} bed\n- **Bed Terisi Saat Ini:** ${occupiedRooms} bed\n- **Bed Kosong:** ${Math.max(0, totalRooms - occupiedRooms)} bed\n\n**Daftar Ruang Rawat Inap:**\n${roomListText}`;
+    } else if (lowerQuery.includes('batas') || lowerQuery.includes('waktu') || lowerQuery.includes('jadwal')) {
+      fallbackReply = `⏰ **Batas Waktu Pemesanan Makanan Rawat Inap:**\n\n- **Sarapan:** 05.00 WIB\n- **Makan Siang:** 11.00 WIB\n- **Makan Malam:** 16.00 WIB`;
     } else if (lowerQuery.includes('kepala') || lowerQuery.includes('pimpinan')) {
-      fallbackReply = `👤 **Pimpinan Puskesmas:**\n\nKepala Puskesmas Kepulauan Seribu Selatan saat ini adalah **dr. Ignatius Dendy Purnama** (NIP. 198607192014031004).`;
+      fallbackReply = `👤 **Pimpinan Puskesmas:**\n\nKepala Puskesmas Kepulauan Seribu Selatan saat ini adalah **${settings.headOfPuskesmasName || 'dr. Ignatius Dendy Purnama'}** (NIP. ${settings.headOfPuskesmasNip || '198607192014031004'}).`;
     } else {
-      fallbackReply = `Halo! Saya **Asisten AI SI PANTAI GIZI** Puskesmas Kepulauan Seribu Selatan.\n\nBerikut ringkasan data operasional saat ini:\n- **Pasien Rawat Inap Aktif:** ${activeInpatients} orang\n- **Total Tagihan Terbit:** Rp ${totalBilledAmount.toLocaleString('id-ID')} (${orders.length} porsi)\n- **Kapasitas Bed Terisi:** ${occupiedRooms} dari ${totalRooms} bed\n\nAnda dapat menanyakan hal lain seperti statistik distribusi, porsi per kategori makan, maupun kapasitas kamar.`;
+      fallbackReply = `Halo! Saya **Asisten AI SI PANTAI GIZI** Puskesmas Kepulauan Seribu Selatan.\n\nBerikut ringkasan data operasional saat ini:\n- **Pasien Rawat Inap Aktif:** ${activeInpatients} orang\n- **Total Tagihan Terbit:** Rp ${totalBilledAmount.toLocaleString('id-ID')} (${billableOrders.length} pesanan)\n- **Kapasitas Bed Terisi:** ${occupiedRooms} dari ${totalRooms} bed\n- **Tarif Aktif:** Sarapan Rp ${sarapanTariff.toLocaleString('id-ID')}, Siang Rp ${siangTariff.toLocaleString('id-ID')}, Malam Rp ${malamTariff.toLocaleString('id-ID')}\n\nAnda dapat menanyakan hal lain seperti batas waktu order, statistik distribusi, porsi per kategori makan, maupun kapasitas kamar.`;
     }
 
     return NextResponse.json({

@@ -3,19 +3,13 @@
 import React, { useState } from 'react';
 import { MealOrder, MealSchedule, MenuItem } from '@/types/nutrition';
 import { DbStore } from '@/lib/db-store';
+import { ORDER_CUTOFF_TIMES } from '@/lib/initial-data';
 import { formatJakartaDate, formatJakartaDateTime, formatRupiah, cleanAndFormatWaPhone, getAppPublicUrl } from '@/lib/date-utils';
 import {
   CheckCircle,
-  XCircle,
-  RotateCcw,
-  AlertTriangle,
   FileCheck,
-  ShieldAlert,
   Send,
-  Eye,
-  CheckSquare,
-  Square,
-  Sparkles,
+  Clock,
 } from 'lucide-react';
 
 interface NutritionReviewModuleProps {
@@ -26,8 +20,8 @@ interface NutritionReviewModuleProps {
 export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionReviewModuleProps) {
   const db = DbStore.getInstance();
   const menus = db.getMenus();
-  const dietTypes = db.getDietTypes();
   const settings = db.getSettings();
+  const tariffs = db.getScheduleTariffs();
 
   const [selectedOrder, setSelectedOrder] = useState<MealOrder | null>(null);
   const [reviewAction, setReviewAction] = useState<'APPROVE' | 'REJECT' | 'RETURN'>('APPROVE');
@@ -35,12 +29,11 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
   const [adjustedPortion, setAdjustedPortion] = useState(1);
   const [showReviewModal, setShowReviewModal] = useState(false);
 
-  // Checkbox schedules state with fixed price points
-  // 1. Sarapan : 25.000, 2. Makan Siang : 47.000, 3. Makan Malam : 47.000
+  // Checkbox schedules state (tarif dinamis dari Master Menu & Tarif)
   const [scheduleChecks, setScheduleChecks] = useState<Record<MealSchedule, boolean>>({
     SARAPAN: false,
     SIANG: true,
-    MALAM: true,
+    MALAM: false,
     SORE: false,
   });
 
@@ -52,16 +45,26 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
   const [orderToShareWa, setOrderToShareWa] = useState<MealOrder | null>(null);
 
   const pendingOrders = orders.filter((o) => o.status === 'SUBMITTED' || o.status === 'NUTRITION_REVIEW');
-  const approvedOrders = orders.filter((o) =>
-    ['NUTRITION_APPROVED', 'SENT_TO_PROVIDER', 'PROVIDER_ACCEPTED', 'FOOD_PREPARATION', 'IN_DELIVERY', 'RECEIVED_BY_WAITER', 'DELIVERED_TO_PATIENT', 'COMPLETED'].includes(o.status)
-  );
 
   const calculateCheckedTotal = () => {
     let sum = 0;
-    if (scheduleChecks.SARAPAN) sum += 25000;
-    if (scheduleChecks.SIANG) sum += 47000;
-    if (scheduleChecks.MALAM) sum += 47000;
+    if (scheduleChecks.SARAPAN) sum += tariffs.SARAPAN;
+    if (scheduleChecks.SIANG) sum += tariffs.SIANG;
+    if (scheduleChecks.MALAM) sum += tariffs.MALAM;
     return sum * adjustedPortion;
+  };
+
+  const handleToggleScheduleCheck = (sched: MealSchedule, checked: boolean) => {
+    const next = { ...scheduleChecks, [sched]: checked };
+    setScheduleChecks(next);
+    const active: MealSchedule[] = [];
+    if (next.SARAPAN) active.push('SARAPAN');
+    if (next.SIANG) active.push('SIANG');
+    if (next.MALAM) active.push('MALAM');
+    if (active.length === 1) {
+      const matched = db.getMenuForSchedule(active[0]);
+      if (matched) setSelectedMenuId(matched.id);
+    }
   };
 
   const handleOpenReview = (order: MealOrder, action: 'APPROVE' | 'REJECT' | 'RETURN') => {
@@ -69,13 +72,22 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
     setReviewAction(action);
     setNotes('');
     setAdjustedPortion(order.portionCount || 1);
+
+    const initialSchedules: MealSchedule[] =
+      order.selectedSchedules && order.selectedSchedules.length > 0
+        ? order.selectedSchedules
+        : [order.schedule || 'SIANG'];
+
     setScheduleChecks({
-      SARAPAN: true,
-      SIANG: true,
-      MALAM: true,
+      SARAPAN: initialSchedules.includes('SARAPAN'),
+      SIANG: initialSchedules.includes('SIANG'),
+      MALAM: initialSchedules.includes('MALAM'),
       SORE: false,
     });
-    setSelectedMenuId(menus[0]?.id || '');
+
+    const primarySchedule = initialSchedules[0] || 'SIANG';
+    const matchedMenu = db.getMenuForSchedule(primarySchedule);
+    setSelectedMenuId(matchedMenu?.id || menus[0]?.id || '');
     setSelectedDiet(order.dietTypeName || 'Diet Makanan Lunak');
     setSelectedTexture(order.texture || 'Lunak');
     setShowReviewModal(true);
@@ -83,15 +95,24 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
 
   const generateWhatsAppMessageForProvider = (order: MealOrder) => {
     const appUrl = getAppPublicUrl();
+    const formatK = (val: number) => `${Math.round(val / 1000)}rb`;
     const schedules = order.selectedSchedules && order.selectedSchedules.length > 0
-      ? order.selectedSchedules.map((s) => (s === 'SARAPAN' ? 'Sarapan (25k)' : s === 'SIANG' ? 'Siang (47k)' : 'Malam (47k)')).join(', ')
+      ? order.selectedSchedules
+          .map((s) =>
+            s === 'SARAPAN'
+              ? `Sarapan (${formatK(tariffs.SARAPAN)})`
+              : s === 'SIANG'
+              ? `Makan Siang (${formatK(tariffs.SIANG)})`
+              : `Makan Malam (${formatK(tariffs.MALAM)})`
+          )
+          .join(', ')
       : order.schedule;
 
     return (
       `*PESANAN MAKANAN PASIEN RAWAT INAP PUSKESMAS*\n` +
       `Puskesmas Kepulauan Seribu Selatan\n\n` +
       `No. Order: *${order.orderNumber}*\n` +
-      `Pasien: *${order.patientName}* (RM: ${order.patientMrn})\n` +
+      `Pasien: *${order.patientName}*\n` +
       `Kamar/Bed: *${order.room} (${order.bed})*\n` +
       `Jadwal Layanan: *${schedules}*\n` +
       `Menu Disetujui: *${order.menuName || 'Menu Sesuai Diet'}*\n` +
@@ -191,7 +212,7 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
             <span>Persetujuan Ahli Gizi & Pemilihan Tarif Jadwal</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Tentukan jadwal makan (Sarapan Rp 25.000, Siang Rp 45.000, Malam Rp 45.000) dan kirim ke WhatsApp penyedia katering
+            Tarif aktif: Sarapan {formatRupiah(tariffs.SARAPAN)} (Batas {ORDER_CUTOFF_TIMES.SARAPAN.cutoff}), Makan Siang {formatRupiah(tariffs.SIANG)} (Batas {ORDER_CUTOFF_TIMES.SIANG.cutoff}), Makan Malam {formatRupiah(tariffs.MALAM)} (Batas {ORDER_CUTOFF_TIMES.MALAM.cutoff})
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -315,55 +336,70 @@ export function NutritionReviewModule({ orders, onOrderUpdated }: NutritionRevie
             <form onSubmit={handleSubmitReview} className="space-y-4">
               {reviewAction === 'APPROVE' && (
                 <>
-                  {/* Jadwal Makan Checkboxes: Sarapan (25k), Siang (45k), Malam (45k) */}
+                  {/* Jadwal Makan Checkboxes dengan tarif dinamis & batas waktu */}
                   <div className="space-y-2 p-3 bg-teal-50/50 rounded-xl border border-teal-100">
-                    <label className="block font-bold text-teal-950 text-xs">
-                      1. Pilih Jadwal Makan & Tarif Kontrak:
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block font-bold text-teal-950 text-xs">
+                        1. Pilih Jadwal Makan &amp; Tarif Kontrak:
+                      </label>
+                      <span className="text-[10.5px] text-amber-800 font-semibold flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        Batas Order: 05.00 / 11.00 / 16.00 WIB
+                      </span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <label className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition-all ${
+                      <label className={`flex flex-col gap-1 p-2.5 rounded-lg border cursor-pointer transition-all ${
                         scheduleChecks.SARAPAN ? 'border-teal-600 bg-teal-50 text-teal-900 font-bold shadow-xs' : 'border-slate-200 bg-white text-slate-600'
                       }`}>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={scheduleChecks.SARAPAN}
-                            onChange={(e) => setScheduleChecks({ ...scheduleChecks, SARAPAN: e.target.checked })}
-                            className="rounded text-teal-600"
-                          />
-                          <span>Sarapan Pagi</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={scheduleChecks.SARAPAN}
+                              onChange={(e) => handleToggleScheduleCheck('SARAPAN', e.target.checked)}
+                              className="rounded text-teal-600"
+                            />
+                            <span>Sarapan</span>
+                          </div>
+                          <span className="font-mono text-[11px] text-teal-800">{formatRupiah(tariffs.SARAPAN)}</span>
                         </div>
-                        <span className="font-mono text-[11px] text-teal-800">Rp 25.000</span>
+                        <span className="text-[10px] font-normal text-slate-500 pl-6">Batas: {ORDER_CUTOFF_TIMES.SARAPAN.cutoff} WIB</span>
                       </label>
 
-                      <label className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition-all ${
+                      <label className={`flex flex-col gap-1 p-2.5 rounded-lg border cursor-pointer transition-all ${
                         scheduleChecks.SIANG ? 'border-teal-600 bg-teal-50 text-teal-900 font-bold shadow-xs' : 'border-slate-200 bg-white text-slate-600'
                       }`}>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={scheduleChecks.SIANG}
-                            onChange={(e) => setScheduleChecks({ ...scheduleChecks, SIANG: e.target.checked })}
-                            className="rounded text-teal-600"
-                          />
-                          <span>Makan Siang</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={scheduleChecks.SIANG}
+                              onChange={(e) => handleToggleScheduleCheck('SIANG', e.target.checked)}
+                              className="rounded text-teal-600"
+                            />
+                            <span>Makan Siang</span>
+                          </div>
+                          <span className="font-mono text-[11px] text-teal-800">{formatRupiah(tariffs.SIANG)}</span>
                         </div>
-                        <span className="font-mono text-[11px] text-teal-800">Rp 47.000</span>
+                        <span className="text-[10px] font-normal text-slate-500 pl-6">Batas: {ORDER_CUTOFF_TIMES.SIANG.cutoff} WIB</span>
                       </label>
 
-                      <label className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition-all ${
+                      <label className={`flex flex-col gap-1 p-2.5 rounded-lg border cursor-pointer transition-all ${
                         scheduleChecks.MALAM ? 'border-teal-600 bg-teal-50 text-teal-900 font-bold shadow-xs' : 'border-slate-200 bg-white text-slate-600'
                       }`}>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={scheduleChecks.MALAM}
-                            onChange={(e) => setScheduleChecks({ ...scheduleChecks, MALAM: e.target.checked })}
-                            className="rounded text-teal-600"
-                          />
-                          <span>Makan Malam</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={scheduleChecks.MALAM}
+                              onChange={(e) => handleToggleScheduleCheck('MALAM', e.target.checked)}
+                              className="rounded text-teal-600"
+                            />
+                            <span>Makan Malam</span>
+                          </div>
+                          <span className="font-mono text-[11px] text-teal-800">{formatRupiah(tariffs.MALAM)}</span>
                         </div>
-                        <span className="font-mono text-[11px] text-teal-800">Rp 47.000</span>
+                        <span className="text-[10px] font-normal text-slate-500 pl-6">Batas: {ORDER_CUTOFF_TIMES.MALAM.cutoff} WIB</span>
                       </label>
                     </div>
 

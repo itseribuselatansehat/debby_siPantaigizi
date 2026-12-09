@@ -28,10 +28,16 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
   minFoodTempServeCelsius: 60,
   maxFoodTempServeCelsius: 75,
   defaultSchedules: [
-    { id: 'SARAPAN', label: 'Sarapan Pagi (06:30 - 07:30 WIB)', price: 25000, deliveryTime: '06:30' },
-    { id: 'SIANG', label: 'Makan Siang (11:30 - 12:30 WIB)', price: 47000, deliveryTime: '11:30' },
-    { id: 'MALAM', label: 'Makan Malam (17:30 - 18:30 WIB)', price: 47000, deliveryTime: '17:30' },
+    { id: 'SARAPAN', label: 'Sarapan Pagi (Batas Order 05:00 WIB)', price: 20000, deliveryTime: '06:30' },
+    { id: 'SIANG', label: 'Makan Siang (Batas Order 11:00 WIB)', price: 30000, deliveryTime: '11:30' },
+    { id: 'MALAM', label: 'Makan Malam (Batas Order 16:00 WIB)', price: 30000, deliveryTime: '17:30' },
   ],
+};
+
+export const ORDER_CUTOFF_TIMES: Record<'SARAPAN' | 'SIANG' | 'MALAM', { label: string; cutoff: string; delivery: string }> = {
+  SARAPAN: { label: 'Sarapan', cutoff: '05.00', delivery: '06.30 - 07.30 WIB' },
+  SIANG: { label: 'Makan Siang', cutoff: '11.00', delivery: '11.30 - 12.30 WIB' },
+  MALAM: { label: 'Makan Malam', cutoff: '16.00', delivery: '17.30 - 18.30 WIB' },
 };
 
 export const UNAUTHENTICATED_SESSION_USER: UserProfile = {
@@ -49,26 +55,14 @@ export const UNAUTHENTICATED_SESSION_USER: UserProfile = {
 export const INITIAL_USERS: UserProfile[] = [];
 
 export const INITIAL_ROOMS = [
-  // 1. Ruang Rawat Inap Lt. 1
-  { id: 'RM-LT1-BED1', room: 'Ruang Rawat Inap Lt. 1', bed: 'Bed 01', type: 'Rawat Inap Terpadu Lt. 1' },
-  { id: 'RM-LT1-BED2', room: 'Ruang Rawat Inap Lt. 1', bed: 'Bed 02', type: 'Rawat Inap Terpadu Lt. 1' },
-  { id: 'RM-LT1-BED3', room: 'Ruang Rawat Inap Lt. 1', bed: 'Bed 03', type: 'Rawat Inap Terpadu Lt. 1' },
-  { id: 'RM-LT1-BED4', room: 'Ruang Rawat Inap Lt. 1', bed: 'Bed 04', type: 'Rawat Inap Terpadu Lt. 1' },
-
-  // 2. Ruang Rawat Inap Lt. 2 Laki-laki
-  { id: 'RM-LT2-L-BED1', room: 'Ruang Rawat Inap Lt. 2 Laki-laki', bed: 'Bed 01', type: 'Rawat Inap Pria Lt. 2' },
-  { id: 'RM-LT2-L-BED2', room: 'Ruang Rawat Inap Lt. 2 Laki-laki', bed: 'Bed 02', type: 'Rawat Inap Pria Lt. 2' },
-  { id: 'RM-LT2-L-BED3', room: 'Ruang Rawat Inap Lt. 2 Laki-laki', bed: 'Bed 03', type: 'Rawat Inap Pria Lt. 2' },
-
-  // 3. Ruang Rawat Inap Lt. 2 Perempuan
-  { id: 'RM-LT2-P-BED1', room: 'Ruang Rawat Inap Lt. 2 Perempuan', bed: 'Bed 01', type: 'Rawat Inap Wanita Lt. 2' },
-  { id: 'RM-LT2-P-BED2', room: 'Ruang Rawat Inap Lt. 2 Perempuan', bed: 'Bed 02', type: 'Rawat Inap Wanita Lt. 2' },
-  { id: 'RM-LT2-P-BED3', room: 'Ruang Rawat Inap Lt. 2 Perempuan', bed: 'Bed 03', type: 'Rawat Inap Wanita Lt. 2' },
-
-  // 4. Ruang Rawat Inap Lt. 2 Anak-anak
-  { id: 'RM-LT2-A-BED1', room: 'Ruang Rawat Inap Lt. 2 Anak-anak', bed: 'Bed 01', type: 'Rawat Inap Pediatrik Lt. 2' },
-  { id: 'RM-LT2-A-BED2', room: 'Ruang Rawat Inap Lt. 2 Anak-anak', bed: 'Bed 02', type: 'Rawat Inap Pediatrik Lt. 2' },
-  { id: 'RM-LT2-A-BED3', room: 'Ruang Rawat Inap Lt. 2 Anak-anak', bed: 'Bed 03', type: 'Rawat Inap Pediatrik Lt. 2' },
+  { id: 'RM-RANAP-LT1', room: 'Ruang Ranap Lt. 1', bed: 'Bed 01', type: 'Rawat Inap Lt. 1' },
+  { id: 'RM-NIFAS-LT1', room: 'Ruang Nifas Lt. 1', bed: 'Bed 01', type: 'Ruang Nifas Lt. 1' },
+  { id: 'RM-LAKI-LT2-1', room: 'Ruang Ranap Laki² lt. 2', bed: 'Bed 01', type: 'Rawat Inap Laki-laki Lt. 2' },
+  { id: 'RM-LAKI-LT2-2', room: 'Ruang Ranap Laki² lt. 2', bed: 'Bed 02', type: 'Rawat Inap Laki-laki Lt. 2' },
+  { id: 'RM-PEREMPUAN-LT2-1', room: 'Ruang Ranap Perempuan lt. 2', bed: 'Bed 01', type: 'Rawat Inap Perempuan Lt. 2' },
+  { id: 'RM-PEREMPUAN-LT2-2', room: 'Ruang Ranap Perempuan lt. 2', bed: 'Bed 02', type: 'Rawat Inap Perempuan Lt. 2' },
+  { id: 'RM-ANAK-LT2-1', room: 'Ruang Ranap Anak lt. 2', bed: 'Bed 01', type: 'Rawat Inap Anak Lt. 2' },
+  { id: 'RM-ANAK-LT2-2', room: 'Ruang Ranap Anak lt. 2', bed: 'Bed 02', type: 'Rawat Inap Anak Lt. 2' },
 ];
 
 export const INITIAL_PATIENTS: Patient[] = [];
@@ -129,40 +123,40 @@ export const INITIAL_PROVIDERS: Provider[] = [
 export const INITIAL_MENUS: MenuItem[] = [
   {
     id: 'MN-SARAPAN',
-    code: 'SARAPAN-25K',
+    code: 'SARAPAN-20K',
     name: 'Sarapan',
     dietCategoryId: 'DIET-01',
     dietCategoryName: 'Menu Standar Rawat Inap',
     texture: 'Lunak / Biasa',
-    components: ['Menu Sarapan Pasien Rawat Inap Puskesmas (Sesuai Preskripsi Diet Medis)'],
+    components: ['Menu Sarapan Pasien Rawat Inap Puskesmas (Batas Order 05.00 WIB)'],
     providerId: 'PROV-01',
-    pricePerPortion: 25000,
+    pricePerPortion: 20000,
     contractReference: '027/SPK-GIZI/PKM-KSS/2026 Sarapan',
     activeFrom: '2026-01-01',
   },
   {
     id: 'MN-SIANG',
-    code: 'SIANG-47K',
+    code: 'SIANG-30K',
     name: 'Makan Siang',
     dietCategoryId: 'DIET-01',
     dietCategoryName: 'Menu Standar Rawat Inap',
     texture: 'Lunak / Biasa',
-    components: ['Menu Makan Siang Pasien Rawat Inap Puskesmas (Sesuai Preskripsi Diet Medis)'],
+    components: ['Menu Makan Siang Pasien Rawat Inap Puskesmas (Batas Order 11.00 WIB)'],
     providerId: 'PROV-01',
-    pricePerPortion: 47000,
+    pricePerPortion: 30000,
     contractReference: '027/SPK-GIZI/PKM-KSS/2026 Makan Siang',
     activeFrom: '2026-01-01',
   },
   {
     id: 'MN-MALAM',
-    code: 'MALAM-47K',
+    code: 'MALAM-30K',
     name: 'Makan Malam',
     dietCategoryId: 'DIET-01',
     dietCategoryName: 'Menu Standar Rawat Inap',
     texture: 'Lunak / Biasa',
-    components: ['Menu Makan Malam Pasien Rawat Inap Puskesmas (Sesuai Preskripsi Diet Medis)'],
+    components: ['Menu Makan Malam Pasien Rawat Inap Puskesmas (Batas Order 16.00 WIB)'],
     providerId: 'PROV-01',
-    pricePerPortion: 47000,
+    pricePerPortion: 30000,
     contractReference: '027/SPK-GIZI/PKM-KSS/2026 Makan Malam',
     activeFrom: '2026-01-01',
   },

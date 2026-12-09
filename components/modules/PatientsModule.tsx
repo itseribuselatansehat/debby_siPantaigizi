@@ -247,10 +247,11 @@ export function PatientsModule({ patients, onPatientUpdated }: PatientsModulePro
             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg text-slate-700 bg-white w-full sm:w-auto"
           >
             <option value="ALL">Semua Ruangan</option>
-            <option value="Ruang Rawat Inap Lt. 1">Ruang Rawat Inap Lt. 1</option>
-            <option value="Ruang Rawat Inap Lt. 2 Laki-laki">Ruang Rawat Inap Lt. 2 Laki-laki</option>
-            <option value="Ruang Rawat Inap Lt. 2 Perempuan">Ruang Rawat Inap Lt. 2 Perempuan</option>
-            <option value="Ruang Rawat Inap Lt. 2 Anak-anak">Ruang Rawat Inap Lt. 2 Anak-anak</option>
+            {Array.from(new Set(rooms.map((r) => r.room))).map((roomName) => (
+              <option key={roomName} value={roomName}>
+                {roomName}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -784,51 +785,58 @@ export function PatientsModule({ patients, onPatientUpdated }: PatientsModulePro
               {/* Scrollable Modal Content */}
               <div className="overflow-y-auto pr-1.5 mt-4 space-y-4">
                 {/* Entitlement Banner */}
-                <div className="p-3 bg-gradient-to-r from-teal-50 via-emerald-50 to-blue-50 border border-teal-200 rounded-xl space-y-1">
-                  <div className="flex items-center gap-1.5 font-bold text-teal-950 text-xs">
-                    <CheckCircle2 className="w-4 h-4 text-teal-700" />
-                    <span>Hak Nutrisi Pasien Rawat Inap Puskesmas Kepulauan Seribu Selatan</span>
-                  </div>
-                  <p className="text-slate-600 text-[11px] leading-relaxed">
-                    Setiap pasien rawat inap berhak menerima makanan (<strong>Sarapan</strong> Rp 25.000, <strong>Makan Siang</strong> Rp 47.000, dan <strong>Makan Malam</strong> Rp 47.000) secara berkala setiap hari. Selama pasien belum distatuskan pulang oleh Ahli Gizi / DPJP, penyedia katering tetap mengirimkan makanan. Bila pasien telah distatuskan pulang, pengiriman makanan otomatis dihentikan.
-                  </p>
-                </div>
+                {(() => {
+                  const tariffs = db.getScheduleTariffs();
+                  return (
+                    <>
+                      <div className="p-3 bg-gradient-to-r from-teal-50 via-emerald-50 to-blue-50 border border-teal-200 rounded-xl space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-teal-950 text-xs">
+                          <CheckCircle2 className="w-4 h-4 text-teal-700" />
+                          <span>Hak Nutrisi Pasien Rawat Inap Puskesmas Kepulauan Seribu Selatan</span>
+                        </div>
+                        <p className="text-slate-600 text-[11px] leading-relaxed">
+                          Setiap pasien rawat inap berhak menerima makanan (<strong>Sarapan</strong> {formatRupiah(tariffs.SARAPAN)}, <strong>Makan Siang</strong> {formatRupiah(tariffs.SIANG)}, dan <strong>Makan Malam</strong> {formatRupiah(tariffs.MALAM)}) secara berkala setiap hari. Selama pasien belum distatuskan pulang oleh Ahli Gizi / DPJP, penyedia katering tetap mengirimkan makanan. Bila pasien telah distatuskan pulang, pengiriman makanan otomatis dihentikan.
+                        </p>
+                      </div>
 
-                {/* 4 Summary Stat Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-amber-50/70 border border-amber-200 p-3 rounded-xl text-center space-y-0.5">
-                    <span className="text-[10px] font-bold text-amber-800 uppercase flex items-center justify-center gap-1">
-                      <Coffee className="w-3 h-3 text-amber-600" />
-                      <span>Sarapan Pagi</span>
-                    </span>
-                    <p className="text-xl font-extrabold text-amber-950">{historySummary.sarapanCount}x</p>
-                    <p className="text-[10px] font-mono text-slate-600">Rp {formatRupiah(historySummary.sarapanCount * 25000)}</p>
-                  </div>
+                      {/* 4 Summary Stat Cards */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="bg-amber-50/70 border border-amber-200 p-3 rounded-xl text-center space-y-0.5">
+                          <span className="text-[10px] font-bold text-amber-800 uppercase flex items-center justify-center gap-1">
+                            <Coffee className="w-3 h-3 text-amber-600" />
+                            <span>Sarapan Pagi</span>
+                          </span>
+                          <p className="text-xl font-extrabold text-amber-950">{historySummary.sarapanCount}x</p>
+                          <p className="text-[10px] font-mono text-slate-600">{formatRupiah(historySummary.sarapanCount * tariffs.SARAPAN)}</p>
+                        </div>
 
-                  <div className="bg-teal-50/70 border border-teal-200 p-3 rounded-xl text-center space-y-0.5">
-                    <span className="text-[10px] font-bold text-teal-800 uppercase flex items-center justify-center gap-1">
-                      <Sun className="w-3 h-3 text-teal-600" />
-                      <span>Makan Siang</span>
-                    </span>
-                    <p className="text-xl font-extrabold text-teal-950">{historySummary.siangCount}x</p>
-                    <p className="text-[10px] font-mono text-slate-600">Rp {formatRupiah(historySummary.siangCount * 47000)}</p>
-                  </div>
+                        <div className="bg-teal-50/70 border border-teal-200 p-3 rounded-xl text-center space-y-0.5">
+                          <span className="text-[10px] font-bold text-teal-800 uppercase flex items-center justify-center gap-1">
+                            <Sun className="w-3 h-3 text-teal-600" />
+                            <span>Makan Siang</span>
+                          </span>
+                          <p className="text-xl font-extrabold text-teal-950">{historySummary.siangCount}x</p>
+                          <p className="text-[10px] font-mono text-slate-600">{formatRupiah(historySummary.siangCount * tariffs.SIANG)}</p>
+                        </div>
 
-                  <div className="bg-indigo-50/70 border border-indigo-200 p-3 rounded-xl text-center space-y-0.5">
-                    <span className="text-[10px] font-bold text-indigo-800 uppercase flex items-center justify-center gap-1">
-                      <Moon className="w-3 h-3 text-indigo-600" />
-                      <span>Makan Malam</span>
-                    </span>
-                    <p className="text-xl font-extrabold text-indigo-950">{historySummary.malamCount}x</p>
-                    <p className="text-[10px] font-mono text-slate-600">Rp {formatRupiah(historySummary.malamCount * 47000)}</p>
-                  </div>
+                        <div className="bg-indigo-50/70 border border-indigo-200 p-3 rounded-xl text-center space-y-0.5">
+                          <span className="text-[10px] font-bold text-indigo-800 uppercase flex items-center justify-center gap-1">
+                            <Moon className="w-3 h-3 text-indigo-600" />
+                            <span>Makan Malam</span>
+                          </span>
+                          <p className="text-xl font-extrabold text-indigo-950">{historySummary.malamCount}x</p>
+                          <p className="text-[10px] font-mono text-slate-600">{formatRupiah(historySummary.malamCount * tariffs.MALAM)}</p>
+                        </div>
 
-                  <div className="bg-slate-900 text-white p-3 rounded-xl text-center space-y-0.5">
-                    <span className="text-[10px] font-bold text-teal-300 uppercase">Total Akumulasi</span>
-                    <p className="text-xl font-extrabold text-white">{historySummary.sarapanCount + historySummary.siangCount + historySummary.malamCount} Porsi</p>
-                    <p className="text-[10px] font-mono text-teal-300 font-bold">Rp {formatRupiah(historySummary.totalCost)}</p>
-                  </div>
-                </div>
+                        <div className="bg-slate-900 text-white p-3 rounded-xl text-center space-y-0.5">
+                          <span className="text-[10px] font-bold text-teal-300 uppercase">Total Akumulasi</span>
+                          <p className="text-xl font-extrabold text-white">{historySummary.sarapanCount + historySummary.siangCount + historySummary.malamCount} Porsi</p>
+                          <p className="text-[10px] font-mono text-teal-300 font-bold">{formatRupiah(historySummary.totalCost)}</p>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {/* Timeline Table */}
                 <div className="space-y-2">

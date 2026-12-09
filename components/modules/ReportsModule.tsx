@@ -31,7 +31,10 @@ interface ReportsModuleProps {
 
 export function ReportsModule({ orders, patients }: ReportsModuleProps) {
   const db = DbStore.getInstance();
+  const currentUser = db.getCurrentUser();
+  const isProvider = currentUser?.role === 'PENYEDIA';
   const settings = db.getSettings();
+  const tariffs = db.getScheduleTariffs();
   const dkiLogo = formatDriveOrDirectImageUrl(settings.dkiLogoUrl) || DEFAULT_DKI_LOGO;
   const kemenkesLogo = formatDriveOrDirectImageUrl(settings.kemenkesLogoUrl) || DEFAULT_KEMENKES_LOGO;
 
@@ -40,9 +43,14 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
   >('PATIENT_RECAP');
   const [selectedMonth, setSelectedMonth] = useState('ALL');
 
+  const effectiveTab =
+    isProvider && (activeReportTab === 'LEFTOVERS' || activeReportTab === 'SOP_QUALITY')
+      ? 'PATIENT_RECAP'
+      : activeReportTab;
+
   const filteredOrders = orders.filter((o) => selectedMonth === 'ALL' || o.serviceDate.startsWith(selectedMonth));
 
-  // Official tariff calculation helper: Sarapan 25k, Siang 47k, Malam 47k
+  // Dynamic tariff calculation helper (from Master Menu Makanan & Tarif)
   const calculatePatientRecap = (patientOrders: MealOrder[]) => {
     let sarapan = 0;
     let siang = 0;
@@ -59,15 +67,15 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
       schedules.forEach((s) => {
         if (s === 'SARAPAN') {
           sarapan += portion;
-          orderCost += 25000 * portion;
+          orderCost += tariffs.SARAPAN * portion;
         } else if (s === 'SIANG') {
           siang += portion;
-          orderCost += 47000 * portion;
+          orderCost += tariffs.SIANG * portion;
         } else if (s === 'MALAM') {
           malam += portion;
-          orderCost += 47000 * portion;
+          orderCost += tariffs.MALAM * portion;
         } else {
-          orderCost += 25000 * portion;
+          orderCost += tariffs.SARAPAN * portion;
         }
       });
 
@@ -81,16 +89,15 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
 
   // 1. Patient Recap Statistics
   const uniquePatientsInOrders = Array.from(new Set(filteredOrders.map((o) => o.patientId)));
-  const totalPortionsOrdered = filteredOrders.reduce((sum, o) => sum + o.portionCount, 0);
   const totalPortionsServed = filteredOrders
     .filter((o) => ['DELIVERED_TO_PATIENT', 'CONSUMPTION_RECORDED', 'COMPLETED'].includes(o.status))
     .reduce((sum, o) => sum + (o.billedPortionCount || o.portionCount), 0);
 
-  // 2. Meal Orders Breakdown per Schedule & Diet
+  // 2. Meal Orders Breakdown per Schedule
   const scheduleBreakdown = {
-    SIANG: filteredOrders.filter((o) => o.schedule === 'SIANG').length,
-    SORE: filteredOrders.filter((o) => o.schedule === 'SORE').length,
-    MALAM: filteredOrders.filter((o) => o.schedule === 'MALAM').length,
+    SARAPAN: filteredOrders.filter((o) => (o.selectedSchedules?.includes('SARAPAN') || o.schedule === 'SARAPAN')).length,
+    SIANG: filteredOrders.filter((o) => (o.selectedSchedules?.includes('SIANG') || o.schedule === 'SIANG')).length,
+    MALAM: filteredOrders.filter((o) => (o.selectedSchedules?.includes('MALAM') || o.schedule === 'MALAM')).length,
   };
 
   // 4. Leftovers Stats
@@ -120,57 +127,100 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
   const handleExportCSV = () => {
     let headers: string[] = [];
     let rows: any[][] = [];
-    let filename = `Laporan_${activeReportTab}_${selectedMonth}.csv`;
+    let filename = `Laporan_${effectiveTab}_${selectedMonth}.csv`;
 
-    if (activeReportTab === 'PATIENT_RECAP') {
-      headers = [
-        'No',
-        'No. RM',
-        'Nama Pasien',
-        'Ruang Rawat',
-        'Bed',
-        'Status Rawat',
-        'Frekuensi Sarapan',
-        'Frekuensi Siang',
-        'Frekuensi Malam',
-        'Total Kali Makan',
-        'Total Tagihan (Rp)',
-      ];
+    if (effectiveTab === 'PATIENT_RECAP') {
+      headers = isProvider
+        ? [
+            'No',
+            'Nama Pasien',
+            'Ruang Rawat',
+            'Bed',
+            'Status Rawat',
+            'Frekuensi Sarapan',
+            'Frekuensi Siang',
+            'Frekuensi Malam',
+            'Total Kali Makan',
+            'Total Tagihan (Rp)',
+          ]
+        : [
+            'No',
+            'No. RM',
+            'Nama Pasien',
+            'Ruang Rawat',
+            'Bed',
+            'Status Rawat',
+            'Frekuensi Sarapan',
+            'Frekuensi Siang',
+            'Frekuensi Malam',
+            'Total Kali Makan',
+            'Total Tagihan (Rp)',
+          ];
       rows = patients.map((p, idx) => {
         const pOrders = filteredOrders.filter(
           (o) => o.patientId === p.id && o.status !== 'CANCELLED' && o.status !== 'REJECTED'
         );
         const { sarapan, siang, malam, totalPortions, totalCost } = calculatePatientRecap(pOrders);
-        return [
-          idx + 1,
-          `"${p.mrn}"`,
-          `"${p.name}"`,
-          `"${p.room}"`,
-          `"${p.bed}"`,
-          `"${p.status === 'DISCHARGED' ? 'SUDAH PULANG' : 'AKTIF RAWAT'}"`,
-          sarapan,
-          siang,
-          malam,
-          totalPortions,
-          totalCost,
-        ];
+        return isProvider
+          ? [
+              idx + 1,
+              `"${p.name}"`,
+              `"${p.room}"`,
+              `"${p.bed}"`,
+              `"${p.status === 'DISCHARGED' ? 'SUDAH PULANG' : 'AKTIF RAWAT'}"`,
+              sarapan,
+              siang,
+              malam,
+              totalPortions,
+              totalCost,
+            ]
+          : [
+              idx + 1,
+              `"${p.mrn}"`,
+              `"${p.name}"`,
+              `"${p.room}"`,
+              `"${p.bed}"`,
+              `"${p.status === 'DISCHARGED' ? 'SUDAH PULANG' : 'AKTIF RAWAT'}"`,
+              sarapan,
+              siang,
+              malam,
+              totalPortions,
+              totalCost,
+            ];
       });
-    } else if (activeReportTab === 'MEAL_ORDERS') {
-      headers = ['Tgl', 'No. Order', 'No. RM', 'Pasien', 'Ruang', 'Jadwal', 'Diet', 'Menu', 'Porsi', 'Pemesan', 'Status'];
-      rows = filteredOrders.map((o) => [
-        `"${formatJakartaDate(o.serviceDate)}"`,
-        `"${o.orderNumber}"`,
-        `"${o.patientMrn}"`,
-        `"${o.patientName}"`,
-        `"${o.room}"`,
-        `"${o.schedule}"`,
-        `"${o.dietTypeName}"`,
-        `"${o.menuName || o.dietTypeName || '-'}"`,
-        o.portionCount,
-        `"${o.orderedByName}"`,
-        `"${o.status}"`,
-      ]);
-    } else if (activeReportTab === 'BILLING') {
+    } else if (effectiveTab === 'MEAL_ORDERS') {
+      headers = isProvider
+        ? ['Tgl', 'No. Order', 'Pasien', 'Ruang', 'Jadwal', 'Diet', 'Menu', 'Porsi', 'Pemesan', 'Status']
+        : ['Tgl', 'No. Order', 'No. RM', 'Pasien', 'Ruang', 'Jadwal', 'Diet', 'Menu', 'Porsi', 'Pemesan', 'Status'];
+      rows = filteredOrders.map((o) =>
+        isProvider
+          ? [
+              `"${formatJakartaDate(o.serviceDate)}"`,
+              `"${o.orderNumber}"`,
+              `"${o.patientName}"`,
+              `"${o.room}"`,
+              `"${o.schedule}"`,
+              `"${o.dietTypeName}"`,
+              `"${o.menuName || o.dietTypeName || '-'}"`,
+              o.portionCount,
+              `"${o.orderedByName}"`,
+              `"${o.status}"`,
+            ]
+          : [
+              `"${formatJakartaDate(o.serviceDate)}"`,
+              `"${o.orderNumber}"`,
+              `"${o.patientMrn}"`,
+              `"${o.patientName}"`,
+              `"${o.room}"`,
+              `"${o.schedule}"`,
+              `"${o.dietTypeName}"`,
+              `"${o.menuName || o.dietTypeName || '-'}"`,
+              o.portionCount,
+              `"${o.orderedByName}"`,
+              `"${o.status}"`,
+            ]
+      );
+    } else if (effectiveTab === 'BILLING') {
       headers = ['Tgl', 'No. Order', 'Penyedia', 'Menu', 'Jadwal', 'Porsi Tertagih', 'Harga Satuan', 'Subtotal', 'Status Tagihan'];
       rows = filteredOrders.map((o) => [
         `"${formatJakartaDate(o.serviceDate)}"`,
@@ -183,7 +233,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         o.finalBilledAmount || o.totalEstimatedPrice,
         `"${o.billingStatus}"`,
       ]);
-    } else if (activeReportTab === 'LEFTOVERS') {
+    } else if (effectiveTab === 'LEFTOVERS') {
       headers = ['Tgl', 'No. Order', 'Pasien', 'Ruang', 'Menu', 'Kategori Sisa', '% Konsumsi', '% Sisa', 'Alasan Sisa', 'Penilai'];
       rows = leftoversOrders.map((o) => [
         `"${formatJakartaDate(o.serviceDate)}"`,
@@ -231,7 +281,9 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
             <span>Laporan Resmi Pelayanan Gizi Rawat Inap</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            5 Laporan Wajib: Rekap Pasien, Pemesanan, Tagihan Penyedia, Evaluasi Sisa Makanan, dan Kepatuhan Mutu SOP
+            {isProvider
+              ? 'Akses Laporan Penyedia: Rekap Pasien Rawat Inap, Rekap Pemesanan Makanan, dan Rekap Tagihan Bulanan (Diagnosa & No. RM disembunyikan)'
+              : '5 Laporan Wajib: Rekap Pasien, Pemesanan, Tagihan Penyedia, Evaluasi Sisa Makanan, dan Kepatuhan Mutu SOP'}
           </p>
         </div>
 
@@ -284,7 +336,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
           type="button"
           onClick={() => setActiveReportTab('PATIENT_RECAP')}
           className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'PATIENT_RECAP'
+            effectiveTab === 'PATIENT_RECAP'
               ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
@@ -297,7 +349,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
           type="button"
           onClick={() => setActiveReportTab('MEAL_ORDERS')}
           className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'MEAL_ORDERS'
+            effectiveTab === 'MEAL_ORDERS'
               ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
@@ -310,7 +362,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
           type="button"
           onClick={() => setActiveReportTab('BILLING')}
           className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'BILLING'
+            effectiveTab === 'BILLING'
               ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
               : 'border-transparent text-slate-500 hover:text-slate-900'
           }`}
@@ -319,31 +371,35 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
           <span>3. Rekap Tagihan Bulanan</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveReportTab('LEFTOVERS')}
-          className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'LEFTOVERS'
-              ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
-              : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <PieChart className="w-4 h-4" />
-          <span>4. Rekap Sisa Makanan (Comstock)</span>
-        </button>
+        {!isProvider && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveReportTab('LEFTOVERS')}
+              className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
+                effectiveTab === 'LEFTOVERS'
+                  ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <PieChart className="w-4 h-4" />
+              <span>4. Rekap Sisa Makanan (Comstock)</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveReportTab('SOP_QUALITY')}
-          className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
-            activeReportTab === 'SOP_QUALITY'
-              ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
-              : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>5. Kepatuhan Mutu SOP</span>
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveReportTab('SOP_QUALITY')}
+              className={`px-3 py-2 font-semibold whitespace-nowrap rounded-t-lg transition-colors border-b-2 flex items-center gap-1.5 ${
+                effectiveTab === 'SOP_QUALITY'
+                  ? 'border-teal-700 text-teal-900 bg-white shadow-sm'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>5. Kepatuhan Mutu SOP</span>
+            </button>
+          </>
+        )}
       </div>
 
       {/* Report Content Container */}
@@ -390,7 +446,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         </div>
 
         {/* TAB 1: Rekap Pasien Rawat Inap */}
-        {activeReportTab === 'PATIENT_RECAP' && (
+        {effectiveTab === 'PATIENT_RECAP' && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
@@ -411,16 +467,22 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-                    <th className="py-2.5 px-3">No. RM</th>
+                    {!isProvider && <th className="py-2.5 px-3">No. RM</th>}
                     <th className="py-2.5 px-3">Nama Pasien</th>
                     <th className="py-2.5 px-3">Ruangan &amp; Bed</th>
                     <th className="py-2.5 px-3">Status Rawat</th>
-                    <th className="py-2.5 px-3 text-center text-amber-900 bg-amber-50/50">Sarapan (25K)</th>
-                    <th className="py-2.5 px-3 text-center text-teal-900 bg-teal-50/50">Siang (47K)</th>
-                    <th className="py-2.5 px-3 text-center text-indigo-900 bg-indigo-50/50">Malam (47K)</th>
+                    <th className="py-2.5 px-3 text-center text-amber-900 bg-amber-50/50">
+                      Sarapan ({Math.round(tariffs.SARAPAN / 1000)}rb)
+                    </th>
+                    <th className="py-2.5 px-3 text-center text-teal-900 bg-teal-50/50">
+                      Siang ({Math.round(tariffs.SIANG / 1000)}rb)
+                    </th>
+                    <th className="py-2.5 px-3 text-center text-indigo-900 bg-indigo-50/50">
+                      Malam ({Math.round(tariffs.MALAM / 1000)}rb)
+                    </th>
                     <th className="py-2.5 px-3 text-center">Total Makan</th>
                     <th className="py-2.5 px-3 text-right">Total Tagihan</th>
-                    <th className="py-2.5 px-3 text-center no-print">Aksi Laporan</th>
+                    {!isProvider && <th className="py-2.5 px-3 text-center no-print">Aksi Laporan</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -434,7 +496,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
 
                     return (
                       <tr key={p.id} className="hover:bg-slate-50">
-                        <td className="py-2 px-3 font-mono font-bold text-teal-900">{p.mrn}</td>
+                        {!isProvider && <td className="py-2 px-3 font-mono font-bold text-teal-900">{p.mrn}</td>}
                         <td className="py-2 px-3 font-semibold text-slate-900">{p.name}</td>
                         <td className="py-2 px-3 text-slate-700">{p.room} ({p.bed})</td>
                         <td className="py-2 px-3">
@@ -460,19 +522,21 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
                           {totalPortions} Porsi
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-bold text-emerald-800">
-                          Rp {formatRupiah(totalCost)}
+                          {formatRupiah(totalCost)}
                         </td>
-                        <td className="py-2 px-3 text-center no-print">
-                          <button
-                            type="button"
-                            onClick={() => printPatientMealHistoryInNewTab(p, orders, settings)}
-                            className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 rounded font-semibold text-[10px] inline-flex items-center gap-1 transition"
-                            title="Buka laporan riwayat makan pasien ini di tab baru (PDF & Unduh)"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Cetak PDF</span>
-                          </button>
-                        </td>
+                        {!isProvider && (
+                          <td className="py-2 px-3 text-center no-print">
+                            <button
+                              type="button"
+                              onClick={() => printPatientMealHistoryInNewTab(p, orders, settings)}
+                              className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 rounded font-semibold text-[10px] inline-flex items-center gap-1 transition"
+                              title="Buka laporan riwayat makan pasien ini di tab baru (PDF & Unduh)"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Cetak PDF</span>
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -483,12 +547,12 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         )}
 
         {/* TAB 2: Rekap Pemesanan Makanan */}
-        {activeReportTab === 'MEAL_ORDERS' && (
+        {effectiveTab === 'MEAL_ORDERS' && (
           <div className="space-y-4 text-xs">
-            <div className="flex gap-4 p-3 bg-slate-50 rounded-lg border border-slate-200">
-              <p>Makan Siang: <strong>{scheduleBreakdown.SIANG} porsi</strong></p>
-              <p>Snack Sore: <strong>{scheduleBreakdown.SORE} porsi</strong></p>
-              <p>Makan Malam: <strong>{scheduleBreakdown.MALAM} porsi</strong></p>
+            <div className="flex flex-wrap gap-4 p-3 bg-slate-50 rounded-lg border border-slate-200">
+              <p>Sarapan Pagi: <strong>{scheduleBreakdown.SARAPAN} order</strong></p>
+              <p>Makan Siang: <strong>{scheduleBreakdown.SIANG} order</strong></p>
+              <p>Makan Malam: <strong>{scheduleBreakdown.MALAM} order</strong></p>
             </div>
 
             <div className="overflow-x-auto">
@@ -529,7 +593,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         )}
 
         {/* TAB 3: Rekap Tagihan Bulanan */}
-        {activeReportTab === 'BILLING' && (
+        {effectiveTab === 'BILLING' && (
           <div className="space-y-4 text-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -553,10 +617,10 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
 
                     let tariffUnit = 0;
                     for (const s of schedules) {
-                      if (s === 'SARAPAN') tariffUnit += 25000;
-                      else if (s === 'SIANG') tariffUnit += 47000;
-                      else if (s === 'MALAM') tariffUnit += 47000;
-                      else tariffUnit += 25000;
+                      if (s === 'SARAPAN') tariffUnit += tariffs.SARAPAN;
+                      else if (s === 'SIANG') tariffUnit += tariffs.SIANG;
+                      else if (s === 'MALAM') tariffUnit += tariffs.MALAM;
+                      else tariffUnit += tariffs.SARAPAN;
                     }
                     const unitPrice = o.pricePerPortionSnapshot && o.pricePerPortionSnapshot > 0 ? o.pricePerPortionSnapshot : tariffUnit;
                     const portions = o.billedPortionCount || o.portionCount || 1;
@@ -584,7 +648,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         )}
 
         {/* TAB 4: Rekap Sisa Makanan (Comstock) */}
-        {activeReportTab === 'LEFTOVERS' && (
+        {!isProvider && effectiveTab === 'LEFTOVERS' && (
           <div className="space-y-4 text-xs">
             <div className="p-3 bg-teal-50 rounded-lg border border-teal-200 flex items-center justify-between">
               <span>Rata-rata Konsumsi Makanan Pasien Bulan {selectedMonth}:</span>
@@ -627,7 +691,7 @@ export function ReportsModule({ orders, patients }: ReportsModuleProps) {
         )}
 
         {/* TAB 5: Kepatuhan Mutu SOP */}
-        {activeReportTab === 'SOP_QUALITY' && (
+        {!isProvider && effectiveTab === 'SOP_QUALITY' && (
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">

@@ -153,7 +153,7 @@ ${providers.map((pr: any) => `- ${pr.name} (Kontrak: ${pr.contractNumber || 'Akt
 
 5. INTEGRASI:
 - Google Drive Folder ID: 1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk
-- Status Sinkronisasi: Database global persisten & auto-refresh setiap 3 detik di semua browser
+- Status Sinkronisasi: Database global persisten & auto-refresh setiap 1 detik di semua browser
 `.trim();
 
     // 3. Gunakan Gemini API jika GEMINI_API_KEY tersedia

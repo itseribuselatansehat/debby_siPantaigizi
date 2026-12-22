@@ -12,7 +12,7 @@
   "gasWebAppUrl": "",
   "spreadsheetId": "",
   "googleDriveFolderId": "1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk",
-  "autoSyncGas": false,
+  "autoSyncGas": true,
   "minFoodTempServeCelsius": 60,
   "maxFoodTempServeCelsius": 75,
   "updatedAt": "2026-10-31T09:30:00.000Z"

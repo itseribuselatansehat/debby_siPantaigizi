@@ -7,15 +7,22 @@ const SETTINGS_FILE_PATH = path.join(process.cwd(), 'global-settings.json');
 const DB_FILE_PATH = path.join(process.cwd(), 'global-database.json');
 
 function loadStoredSettings() {
+  const envGasUrl = (process.env.GAS_WEB_APP_URL || '').trim();
   try {
     if (fs.existsSync(SETTINGS_FILE_PATH)) {
       const data = fs.readFileSync(SETTINGS_FILE_PATH, 'utf-8');
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          ...parsed,
+          gasWebAppUrl: (parsed.gasWebAppUrl || envGasUrl || '').trim(),
+        };
+      }
     }
   } catch {
     // fallback
   }
-  return null;
+  return envGasUrl ? { gasWebAppUrl: envGasUrl, autoSyncGas: true } : null;
 }
 
 function saveStoredSettings(settings: any) {
@@ -25,7 +32,7 @@ function saveStoredSettings(settings: any) {
     // write error fallback
   }
 
-  // Also immediately sync into global-database.json so all polling browsers get the update within 3 seconds
+  // Also immediately sync into global-database.json so all polling browsers get the update within 1 second
   try {
     if (fs.existsSync(DB_FILE_PATH)) {
       const dbRaw = fs.readFileSync(DB_FILE_PATH, 'utf-8');

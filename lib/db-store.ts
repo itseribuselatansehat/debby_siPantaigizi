@@ -134,8 +134,11 @@ export class DbStore {
   private isSyncingWithGas: boolean = false;
   private isPollingServer: boolean = false;
   private isHydrated: boolean = false;
+  private hasPendingServerSave: boolean = false;
   private hasPendingChanges: boolean = false;
+  private storageListenerAttached: boolean = false;
   private lastServerUpdatedAt: string | null = null;
+  private lastSettingsUpdatedAt: string | null = null;
   private autoRefreshTickCount: number = 0;
   private lastAutoSyncStatus: { success: boolean; message: string; timestamp: string } | null = null;
 
@@ -210,6 +213,9 @@ export class DbStore {
     if (typeof db.updatedAt === 'string' && db.updatedAt) {
       this.lastServerUpdatedAt = db.updatedAt;
     }
+    if (typeof db.settings?.updatedAt === 'string' && db.settings.updatedAt) {
+      this.lastSettingsUpdatedAt = db.settings.updatedAt;
+    }
   }
 
   private restoreCurrentUserFromStorage() {
@@ -228,6 +234,7 @@ export class DbStore {
         );
         if (match && match.status !== 'INACTIVE') {
           this.state.currentUser = match;
+          localStorage.setItem(`${STORAGE_KEY_PREFIX}session_active`, 'true');
           return;
         }
       } catch {
@@ -237,6 +244,17 @@ export class DbStore {
     this.state.currentUser = UNAUTHENTICATED_SESSION_USER;
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}currentUser`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}session_active`);
+  }
+
+  private attachCrossTabSyncListener() {
+    if (typeof window === 'undefined' || this.storageListenerAttached) return;
+    this.storageListenerAttached = true;
+    window.addEventListener('storage', (e) => {
+      if (e.key === `${STORAGE_KEY_PREFIX}currentUser` || e.key === `${STORAGE_KEY_PREFIX}session_active`) {
+        this.restoreCurrentUserFromStorage();
+        this.notify();
+      }
+    });
   }
 
   public async hydrateFromLocalStorage(): Promise<void> {
@@ -252,9 +270,10 @@ export class DbStore {
             this.applyDatabaseSnapshot(json.database);
             this.restoreCurrentUserFromStorage();
             this.isHydrated = true;
+            this.attachCrossTabSyncListener();
             this.syncToLocalStorageOnly();
             this.notify();
-            this.startAutoSyncLoop(3000);
+            this.startAutoSyncLoop(1000);
             return;
           }
         }
@@ -309,9 +328,10 @@ export class DbStore {
 
       this.restoreCurrentUserFromStorage();
       this.isHydrated = true;
+      this.attachCrossTabSyncListener();
       this.syncToLocalStorageOnly();
       this.notify();
-      this.startAutoSyncLoop(3000);
+      this.startAutoSyncLoop(1000);
     } catch {
       this.isHydrated = true;
       this.notify();
@@ -338,11 +358,12 @@ export class DbStore {
 
   private saveState() {
     if (typeof window === 'undefined') return;
+    this.hasPendingServerSave = true;
     this.hasPendingChanges = true;
     this.syncToLocalStorageOnly();
     this.notify();
 
-    // 1. Simpan ke database global server sehingga otomatis tampil di semua browser lain
+    // 1. Simpan ke database global server sehingga otomatis tampil di semua browser lain dalam 1 detik
     this.saveToServerDatabase();
 
     // 2. Auto-sync ke Google Spreadsheet melalui Google Apps Script Web App
@@ -374,21 +395,25 @@ export class DbStore {
           if (json?.updatedAt) {
             this.lastServerUpdatedAt = json.updatedAt;
           }
+          if (json?.database?.settings?.updatedAt) {
+            this.lastSettingsUpdatedAt = json.database.settings.updatedAt;
+          }
+          this.hasPendingServerSave = false;
           if (!isValidGasWebAppUrl(this.state.settings.gasWebAppUrl)) {
             this.hasPendingChanges = false;
           }
         })
         .catch(() => {
-          // network / offline fallback
+          this.hasPendingServerSave = false;
         });
     } catch {
-      // ignore
+      this.hasPendingServerSave = false;
     }
   }
 
   private async pollServerDatabase(syncWithGas = false) {
     if (typeof window === 'undefined') return;
-    if (this.isPollingServer || this.isSyncingWithGas || this.hasPendingChanges) return;
+    if (this.isPollingServer || this.hasPendingServerSave) return;
 
     this.isPollingServer = true;
     try {
@@ -397,13 +422,15 @@ export class DbStore {
       if (!res.ok) return;
       const json = await res.json();
       if (!json?.success || !json?.database || typeof json.database !== 'object') return;
-      if (this.hasPendingChanges) return;
+      if (this.hasPendingServerSave) return;
 
       const incomingUpdatedAt = safeString(json.database.updatedAt);
+      const incomingSettingsUpdatedAt = safeString(json.database.settings?.updatedAt);
       const incomingGasUrl = safeString(json.database.settings?.gasWebAppUrl);
       const currentGasUrl = safeString(this.state.settings.gasWebAppUrl);
       const hasChange =
         (incomingUpdatedAt && incomingUpdatedAt !== this.lastServerUpdatedAt) ||
+        (incomingSettingsUpdatedAt && incomingSettingsUpdatedAt !== this.lastSettingsUpdatedAt) ||
         incomingGasUrl !== currentGasUrl ||
         (Array.isArray(json.database.users) && json.database.users.length !== this.state.users.length) ||
         (Array.isArray(json.database.orders) && json.database.orders.length !== this.state.orders.length) ||
@@ -422,7 +449,7 @@ export class DbStore {
     }
   }
 
-  // --- Auto-Sync to Google Apps Script & Global Cross-Browser Auto-Refresh (3 Detik) ---
+  // --- Auto-Sync to Google Apps Script & Global Cross-Browser Auto-Refresh (1 Detik) ---
   public isAutoSyncRunning(): boolean {
     return this.isAutoSyncActive;
   }
@@ -430,7 +457,7 @@ export class DbStore {
   public setAutoSyncRunning(active: boolean) {
     this.isAutoSyncActive = active;
     if (active) {
-      this.startAutoSyncLoop(3000);
+      this.startAutoSyncLoop(1000);
       if (this.hasPendingChanges) {
         this.triggerBackgroundGasSync(true);
       }
@@ -442,7 +469,7 @@ export class DbStore {
     return this.lastAutoSyncStatus;
   }
 
-  public startAutoSyncLoop(intervalMs = 3000) {
+  public startAutoSyncLoop(intervalMs = 1000) {
     if (typeof window === 'undefined') return;
     if (this.autoSyncIntervalTimer) {
       clearInterval(this.autoSyncIntervalTimer);
@@ -458,13 +485,13 @@ export class DbStore {
         !this.isSyncingWithGas
       ) {
         this.triggerBackgroundGasSync(false);
-        return;
       }
 
       this.autoRefreshTickCount += 1;
       const shouldAlsoPullGas =
         isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
-        this.autoRefreshTickCount % 5 === 0;
+        !this.hasPendingChanges &&
+        this.autoRefreshTickCount % 15 === 0;
       this.pollServerDatabase(shouldAlsoPullGas);
     }, intervalMs);
   }
@@ -531,7 +558,7 @@ export class DbStore {
     if (immediate) {
       runSync();
     } else {
-      this.syncDebounceTimer = setTimeout(runSync, 400);
+      this.syncDebounceTimer = setTimeout(runSync, 150);
     }
   }
 
@@ -603,6 +630,9 @@ export class DbStore {
   public setCurrentUser(user: UserProfile) {
     const normalized = normalizeUserProfile(user) || user;
     this.state.currentUser = normalized;
+    if (typeof window !== 'undefined' && normalized.id !== UNAUTHENTICATED_SESSION_USER.id) {
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}session_active`, 'true');
+    }
     this.syncToLocalStorageOnly();
     this.notify();
   }

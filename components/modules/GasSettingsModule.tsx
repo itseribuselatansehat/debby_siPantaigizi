@@ -702,12 +702,12 @@ export function GasSettingsModule() {
               )}
             </div>
 
-            {/* Sync Action Button & Auto-Refresh 3s Section */}
+            {/* Sync Action Button & Auto-Refresh 1s Section */}
             <div className="pt-3 border-t border-slate-100 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                   <span className={`w-2.5 h-2.5 rounded-full ${isAutoSyncActive && gasUrl ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-                  <span>Auto-Refresh &amp; Sinkronisasi (Setiap 3 Detik):</span>
+                  <span>Auto-Refresh &amp; Sinkronisasi (Setiap 1 Detik):</span>
                 </span>
                 <button
                   type="button"
@@ -718,7 +718,7 @@ export function GasSettingsModule() {
                       : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  {isAutoSyncActive && gasUrl ? '✓ Aktif (Setiap 3 Detik)' : 'Jeda / Nonaktif'}
+                  {isAutoSyncActive && gasUrl ? '✓ Aktif (Setiap 1 Detik)' : 'Jeda / Nonaktif'}
                 </button>
               </div>
 
@@ -728,7 +728,7 @@ export function GasSettingsModule() {
                   <span>Auto-Sync Realtime Aktif: Setiap Tambah Pasien &amp; Order Langsung Tersimpan</span>
                 </div>
                 <p className="text-slate-600 text-[10.5px] leading-relaxed">
-                  Setiap penambahan pasien, perubahan status kepulangan, verifikasi order, penerimaan BAST makanan, dan penilaian sisa porsi akan <strong>otomatis tersimpan ke Google Spreadsheet secara realtime</strong>. Siklus auto-refresh background berjalan setiap 3 detik.
+                  Setiap penambahan pasien, perubahan status kepulangan, verifikasi order, penerimaan BAST makanan, dan penilaian sisa porsi akan <strong>otomatis tersimpan ke Google Spreadsheet secara realtime</strong>. Siklus auto-refresh background berjalan setiap 1 detik.
                 </p>
               </div>
 

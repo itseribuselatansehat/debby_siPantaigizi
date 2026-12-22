@@ -122,15 +122,22 @@ function getFileMtime(filePath: string): number {
 }
 
 function loadStoredSettings() {
+  const envGasUrl = (process.env.GAS_WEB_APP_URL || '').trim();
   try {
     if (fs.existsSync(SETTINGS_FILE_PATH)) {
       const data = fs.readFileSync(SETTINGS_FILE_PATH, 'utf-8');
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          ...parsed,
+          gasWebAppUrl: (parsed.gasWebAppUrl || envGasUrl || '').trim(),
+        };
+      }
     }
   } catch {
     // fallback
   }
-  return null;
+  return envGasUrl ? { gasWebAppUrl: envGasUrl, autoSyncGas: true } : null;
 }
 
 function getCleanInitialDatabase() {
@@ -389,7 +396,11 @@ export async function GET(req: NextRequest) {
     const syncWithGas = searchParams.get('sync') === 'true';
 
     let currentDb = loadStoredDatabase();
-    const gasUrl = currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl || '';
+    const gasUrl =
+      currentDb.settings?.gasWebAppUrl ||
+      loadStoredSettings()?.gasWebAppUrl ||
+      process.env.GAS_WEB_APP_URL ||
+      '';
     let source = 'SERVER_GLOBAL_PERSISTENT';
 
     if (syncWithGas && isValidGasWebAppUrl(gasUrl)) {
@@ -426,7 +437,11 @@ export async function POST(req: NextRequest) {
 
     const currentDb = loadStoredDatabase();
     const gasUrl = String(
-      body.gasWebAppUrl || currentDb.settings?.gasWebAppUrl || loadStoredSettings()?.gasWebAppUrl || ''
+      body.gasWebAppUrl ||
+        currentDb.settings?.gasWebAppUrl ||
+        loadStoredSettings()?.gasWebAppUrl ||
+        process.env.GAS_WEB_APP_URL ||
+        ''
     ).trim();
 
     // Aksi khusus: Tarik data langsung dari Google Sheets

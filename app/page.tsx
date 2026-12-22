@@ -25,7 +25,7 @@ import { UserProfile } from '@/types/nutrition';
 export default function HomePage() {
   const [activeModule, setActiveModule] = useState<string>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [showLanding, setShowLanding] = useState(true);
+  const [userOpenedLanding, setUserOpenedLanding] = useState(false);
   const [, setTick] = useState(0);
 
   const db = DbStore.getInstance();
@@ -65,12 +65,12 @@ export default function HomePage() {
     } catch {
       // ignore
     }
-    setShowLanding(false);
+    setUserOpenedLanding(false);
     setActiveModule('dashboard');
   };
 
   const handleOpenLanding = () => {
-    setShowLanding(true);
+    setUserOpenedLanding(true);
   };
 
   const renderActiveModule = () => {
@@ -151,8 +151,19 @@ export default function HomePage() {
     }
   };
 
-  // If user requested Landing Page / not authenticated yet, render LandingPage
-  if (showLanding || !db.isAuthenticated()) {
+  // While connecting to server database and checking saved login session
+  if (!db.getIsHydrated()) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="w-10 h-10 rounded-full border-4 border-teal-200 border-t-teal-800 animate-spin" />
+        <p className="text-sm font-bold text-slate-800">SI PANTAI GIZI</p>
+        <p className="text-xs text-slate-500">Menghubungkan database &amp; memeriksa sesi login otomatis...</p>
+      </div>
+    );
+  }
+
+  // Automatic login: if authenticated and user didn't explicitly open Landing Page, go directly to dashboard
+  if (userOpenedLanding || !db.isAuthenticated()) {
     return (
       <>
         <OfflineIndicator />

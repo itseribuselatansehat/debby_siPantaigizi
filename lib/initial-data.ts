@@ -24,7 +24,7 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
   gasWebAppUrl: '',
   spreadsheetId: '',
   googleDriveFolderId: '1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk',
-  autoSyncGas: false,
+  autoSyncGas: true,
   minFoodTempServeCelsius: 60,
   maxFoodTempServeCelsius: 75,
   defaultSchedules: [

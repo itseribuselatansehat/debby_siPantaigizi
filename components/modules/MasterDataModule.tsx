@@ -351,7 +351,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       const res = await db.pullLiveDatabaseFromGas(cleanUrl);
       if (res.success) {
         setAdminGasUrlDraft(null);
-        showNotification('Koneksi database Google Spreadsheet berhasil disimpan secara global & otomatis terupdate di semua browser setiap 3 detik!');
+        showNotification('Koneksi database Google Spreadsheet berhasil disimpan secara global & otomatis terupdate di semua browser setiap 1 detik!');
         refresh();
       } else {
         showNotification(`URL GAS tersimpan global, namun penarikan awal gagal: ${res.message}`, 'error');
@@ -819,7 +819,7 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
       {/* ================= TAB 1: USERS & ROLES ================= */}
       {activeTab === 'USERS' && (
         <div className="space-y-4">
-          {/* GAS Database Connection & Sync Banner (Sekali Setting dari Admin Pengguna — Auto-Refresh 3 Detik Semua Browser) */}
+          {/* GAS Database Connection & Sync Banner (Sekali Setting dari Admin Pengguna — Auto-Refresh 1 Detik Semua Browser) */}
           <div className="bg-gradient-to-r from-teal-50 via-sky-50 to-emerald-50 border border-teal-200/80 rounded-xl p-4 space-y-3 text-xs shadow-xs">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -831,11 +831,11 @@ export function MasterDataModule({ initialTab = 'USERS' }: MasterDataModuleProps
                     <span className="font-bold text-teal-950">Koneksi Database Google Spreadsheet (Global Semua Browser)</span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[10px] border border-emerald-300">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                      Auto-Refresh 3 Detik
+                      Auto-Refresh 1 Detik
                     </span>
                   </div>
                   <p className="text-[11px] text-teal-800/80 mt-0.5">
-                    Cukup sekali setting URL Google Apps Script di menu Admin Pengguna ini — otomatis tersimpan di server dan memperbarui seluruh browser lain setiap 3 detik tanpa reload.
+                    Cukup sekali setting URL Google Apps Script di menu Admin Pengguna ini — otomatis tersimpan di server dan memperbarui seluruh browser lain setiap 1 detik tanpa reload.
                   </p>
                 </div>
               </div>

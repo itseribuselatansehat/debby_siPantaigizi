@@ -532,7 +532,7 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
                     Belum Ada Akun Petugas di Server
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Buat akun Administrator perdana untuk masuk, lalu atur koneksi database Google Spreadsheet cukup sekali melalui menu <strong>Admin Pengguna</strong> (otomatis terupdate di semua browser setiap 3 detik).
+                    Buat akun Administrator perdana untuk masuk, lalu atur koneksi database Google Spreadsheet cukup sekali melalui menu <strong>Admin Pengguna</strong> (otomatis terupdate di semua browser setiap 1 detik).
                   </p>
                 </div>
                 <button
@@ -799,7 +799,7 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
                   </span>
                 </div>
                 <span className="text-[11px] text-emerald-800 font-semibold">
-                  Auto-refresh otomatis tiap 3 detik · Koneksi DB dikelola dari menu Admin Pengguna
+                  Auto-refresh otomatis tiap 1 detik · Koneksi DB dikelola dari menu Admin Pengguna
                 </span>
               </div>
             </div>
@@ -900,7 +900,7 @@ export function LandingPage({ onLoginAsUser }: LandingPageProps) {
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-500 font-medium">
-                  Sinkronisasi otomatis setiap 3 detik
+                  Sinkronisasi otomatis setiap 1 detik
                 </span>
               </div>
             </div>

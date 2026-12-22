@@ -22,8 +22,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const stored = getStoredGasSettings();
 
-    // Support both direct gasWebAppUrl or fallback to global settings
-    const gasWebAppUrl = body.gasWebAppUrl || stored.gasWebAppUrl;
+    // Support direct gasWebAppUrl, global settings, or server env fallback
+    const gasWebAppUrl = body.gasWebAppUrl || stored.gasWebAppUrl || process.env.GAS_WEB_APP_URL || '';
     const action = body.action;
     const payload = body.payload || {};
 
@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const stored = getStoredGasSettings();
-  const gasWebAppUrl = searchParams.get('url') || stored.gasWebAppUrl;
+  const gasWebAppUrl = searchParams.get('url') || stored.gasWebAppUrl || process.env.GAS_WEB_APP_URL || '';
   const action = searchParams.get('action') || 'ping';
 
   if (!gasWebAppUrl) {

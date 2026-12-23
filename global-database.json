@@ -1,5 +1,18 @@
 {
-  "users": [],
+  "users": [
+    {
+      "id": "USR-195247",
+      "name": "ancha",
+      "nipOrNik": "111",
+      "role": "ADMIN",
+      "email": "ancha.online89@gmail.com",
+      "username": "admin",
+      "password": "123456",
+      "status": "ACTIVE",
+      "phoneNumber": "",
+      "unitOrWard": "Administrator & Instalasi Gizi"
+    }
+  ],
   "patients": [],
   "orders": [],
   "rooms": [
@@ -154,8 +167,8 @@
   "providers": [
     {
       "id": "PROV-01",
-      "name": "CV Berkah Bahari Boga Mandiri",
       "code": "BBB-01",
+      "name": "CV Berkah Bahari Boga Mandiri",
       "contactPerson": "Bpk. Mulyadi / Ibu Ratmi",
       "phone": "0818-0912-3456",
       "address": "Jl. Bahari No. 12, Dermaga Barat Pulau Tidung, Kepulauan Seribu",
@@ -177,7 +190,7 @@
     "providerPhone": "6281809123456",
     "dkiLogoUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/eb/Coat_of_arms_of_Jakarta.svg/480px-Coat_of_arms_of_Jakarta.svg.png",
     "kemenkesLogoUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/Kementerian_Kesehatan_Republik_Indonesia.svg/512px-Kementerian_Kesehatan_Republik_Indonesia.svg.png",
-    "gasWebAppUrl": "",
+    "gasWebAppUrl": "https://script.google.com/macros/s/AKfycbzaDgad903mMyEj1ydjwvgmeL9oPNKZh-QDb7lzHLKKx25ZLyCo9X2NZTUFKvKZWpk_0Q/exec",
     "spreadsheetId": "",
     "googleDriveFolderId": "1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk",
     "autoSyncGas": true,
@@ -203,7 +216,8 @@
         "deliveryTime": "17:30"
       }
     ],
-    "updatedAt": "2026-12-09T09:00:00.000Z"
+    "updatedAt": "2026-12-23T07:40:00.000Z",
+    "lastGasSyncAt": "2026-12-23T15:44:00.036Z"
   },
-  "updatedAt": "2026-12-09T09:00:00.000Z"
+  "updatedAt": "2026-12-23T15:43:43.748Z"
 }

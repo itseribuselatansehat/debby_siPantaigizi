@@ -9,11 +9,32 @@
   "providerPhone": "6281809123456",
   "dkiLogoUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/eb/Coat_of_arms_of_Jakarta.svg/480px-Coat_of_arms_of_Jakarta.svg.png",
   "kemenkesLogoUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/Kementerian_Kesehatan_Republik_Indonesia.svg/512px-Kementerian_Kesehatan_Republik_Indonesia.svg.png",
-  "gasWebAppUrl": "",
+  "gasWebAppUrl": "https://script.google.com/macros/s/AKfycbzaDgad903mMyEj1ydjwvgmeL9oPNKZh-QDb7lzHLKKx25ZLyCo9X2NZTUFKvKZWpk_0Q/exec",
   "spreadsheetId": "",
   "googleDriveFolderId": "1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk",
   "autoSyncGas": true,
   "minFoodTempServeCelsius": 60,
   "maxFoodTempServeCelsius": 75,
-  "updatedAt": "2026-10-31T09:30:00.000Z"
+  "defaultSchedules": [
+    {
+      "id": "SARAPAN",
+      "label": "Sarapan Pagi (Batas Order 05:00 WIB)",
+      "price": 20000,
+      "deliveryTime": "06:30"
+    },
+    {
+      "id": "SIANG",
+      "label": "Makan Siang (Batas Order 11:00 WIB)",
+      "price": 30000,
+      "deliveryTime": "11:30"
+    },
+    {
+      "id": "MALAM",
+      "label": "Makan Malam (Batas Order 16:00 WIB)",
+      "price": 30000,
+      "deliveryTime": "17:30"
+    }
+  ],
+  "updatedAt": "2026-12-23T07:40:00.000Z",
+  "lastGasSyncAt": "2026-12-23T15:44:00.036Z"
 }

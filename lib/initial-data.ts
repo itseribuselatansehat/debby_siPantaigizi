@@ -10,6 +10,9 @@ import {
   UserProfile,
 } from '@/types/nutrition';
 
+export const DEFAULT_GAS_WEB_APP_URL =
+  'https://script.google.com/macros/s/AKfycbzaDgad903mMyEj1ydjwvgmeL9oPNKZh-QDb7lzHLKKx25ZLyCo9X2NZTUFKvKZWpk_0Q/exec';
+
 export const INITIAL_APP_SETTINGS: AppSettings = {
   puskesmasName: 'Puskesmas Kepulauan Seribu Selatan',
   puskesmasRegion: 'Wilayah Pesisir & Kepulauan Seribu, DKI Jakarta',
@@ -21,7 +24,7 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
   providerPhone: '6281809123456',
   dkiLogoUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/e/eb/Coat_of_arms_of_Jakarta.svg/480px-Coat_of_arms_of_Jakarta.svg.png',
   kemenkesLogoUrl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/Kementerian_Kesehatan_Republik_Indonesia.svg/512px-Kementerian_Kesehatan_Republik_Indonesia.svg.png',
-  gasWebAppUrl: '',
+  gasWebAppUrl: DEFAULT_GAS_WEB_APP_URL,
   spreadsheetId: '',
   googleDriveFolderId: '1xsrknKxLZVC-YryvoTCbavbUkEn4EwLk',
   autoSyncGas: true,

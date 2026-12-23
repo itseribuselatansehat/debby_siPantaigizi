@@ -134,9 +134,15 @@ export class DbStore {
   private isSyncingWithGas: boolean = false;
   private isPollingServer: boolean = false;
   private isHydrated: boolean = false;
+  private isServerSaveInFlight: boolean = false;
+  private localMutationSeq: number = 0;
+  private ackedServerMutationSeq: number = 0;
+  private lastServerWriteVersion: number = -1;
+  private serverSavePromise: Promise<void> | null = null;
   private hasPendingServerSave: boolean = false;
   private hasPendingChanges: boolean = false;
   private storageListenerAttached: boolean = false;
+  private networkListenersAttached: boolean = false;
   private lastServerUpdatedAt: string | null = null;
   private lastSettingsUpdatedAt: string | null = null;
   private autoRefreshTickCount: number = 0;
@@ -247,14 +253,93 @@ export class DbStore {
   }
 
   private attachCrossTabSyncListener() {
-    if (typeof window === 'undefined' || this.storageListenerAttached) return;
-    this.storageListenerAttached = true;
-    window.addEventListener('storage', (e) => {
-      if (e.key === `${STORAGE_KEY_PREFIX}currentUser` || e.key === `${STORAGE_KEY_PREFIX}session_active`) {
-        this.restoreCurrentUserFromStorage();
-        this.notify();
+    if (typeof window === 'undefined') return;
+    if (!this.storageListenerAttached) {
+      this.storageListenerAttached = true;
+      window.addEventListener('storage', (e) => {
+        if (e.key === `${STORAGE_KEY_PREFIX}currentUser` || e.key === `${STORAGE_KEY_PREFIX}session_active`) {
+          this.restoreCurrentUserFromStorage();
+          this.notify();
+        }
+      });
+    }
+    if (!this.networkListenersAttached) {
+      this.networkListenersAttached = true;
+      window.addEventListener('online', () => {
+        if (this.localMutationSeq > this.ackedServerMutationSeq) {
+          this.flushServerSaveQueue();
+        } else {
+          this.pollServerDatabase(true);
+        }
+      });
+      window.addEventListener('beforeunload', () => {
+        if (this.localMutationSeq > this.ackedServerMutationSeq) {
+          this.tryKeepaliveFlush();
+        }
+      });
+    }
+  }
+
+  private buildFullPayload() {
+    return {
+      users: this.state.users,
+      patients: this.state.patients,
+      orders: this.state.orders,
+      rooms: this.state.rooms,
+      dietTypes: this.state.dietTypes,
+      menus: this.state.menus,
+      providers: this.state.providers,
+      auditLogs: this.state.auditLogs,
+      settings: this.state.settings,
+    };
+  }
+
+  private tryKeepaliveFlush() {
+    if (typeof window === 'undefined') return;
+    try {
+      const bodyStr = JSON.stringify({ database: this.buildFullPayload(), syncWithGas: true });
+      if (bodyStr.length <= 60000) {
+        fetch('/api/database', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr,
+          keepalive: true,
+        }).catch(() => {});
       }
-    });
+    } catch {
+      // ignore unload flush errors
+    }
+  }
+
+  private updateSyncStatusFromMeta(syncMeta: any) {
+    if (!syncMeta || typeof syncMeta !== 'object') return;
+    if (typeof syncMeta.serverWriteVersion === 'number') {
+      this.lastServerWriteVersion = syncMeta.serverWriteVersion;
+    }
+    const ts = safeString(syncMeta.lastGasSyncAt) || new Date().toISOString();
+    if (syncMeta.pendingGasSync) {
+      this.hasPendingChanges = true;
+      this.lastAutoSyncStatus = {
+        success: false,
+        message:
+          safeString(syncMeta.lastGasSyncError) ||
+          'Data tersimpan di server global, menunggu sinkronisasi otomatis ke Google Spreadsheet...',
+        timestamp: ts,
+      };
+    } else if (syncMeta.lastGasSyncError) {
+      this.lastAutoSyncStatus = {
+        success: false,
+        message: safeString(syncMeta.lastGasSyncError),
+        timestamp: ts,
+      };
+    } else if (syncMeta.gasConnected && syncMeta.lastGasSyncAt) {
+      this.hasPendingChanges = false;
+      this.lastAutoSyncStatus = {
+        success: true,
+        message: 'Tersinkronisasi otomatis ke Google Spreadsheet (db_debby V3)',
+        timestamp: syncMeta.lastGasSyncAt,
+      };
+    }
   }
 
   public async hydrateFromLocalStorage(): Promise<void> {
@@ -268,6 +353,7 @@ export class DbStore {
           const json = await res.json();
           if (json?.success && json?.database && typeof json.database === 'object') {
             this.applyDatabaseSnapshot(json.database);
+            this.updateSyncStatusFromMeta(json.syncMeta);
             this.restoreCurrentUserFromStorage();
             this.isHydrated = true;
             this.attachCrossTabSyncListener();
@@ -358,62 +444,111 @@ export class DbStore {
 
   private saveState() {
     if (typeof window === 'undefined') return;
+    this.localMutationSeq += 1;
     this.hasPendingServerSave = true;
     this.hasPendingChanges = true;
     this.syncToLocalStorageOnly();
     this.notify();
 
-    // 1. Simpan ke database global server sehingga otomatis tampil di semua browser lain dalam 1 detik
-    this.saveToServerDatabase();
-
-    // 2. Auto-sync ke Google Spreadsheet melalui Google Apps Script Web App
-    this.triggerBackgroundGasSync(false);
+    // Simpan ke database global server + antrean persisten Google Spreadsheet (single-flight serialized)
+    this.flushServerSaveQueue();
   }
 
-  private saveToServerDatabase() {
-    if (typeof window === 'undefined') return;
-    try {
-      const payload = {
-        users: this.state.users,
-        patients: this.state.patients,
-        orders: this.state.orders,
-        rooms: this.state.rooms,
-        dietTypes: this.state.dietTypes,
-        menus: this.state.menus,
-        providers: this.state.providers,
-        auditLogs: this.state.auditLogs,
-        settings: this.state.settings,
-      };
-
-      fetch('/api/database', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ database: payload, syncWithGas: false }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((json) => {
-          if (json?.updatedAt) {
-            this.lastServerUpdatedAt = json.updatedAt;
-          }
-          if (json?.database?.settings?.updatedAt) {
-            this.lastSettingsUpdatedAt = json.database.settings.updatedAt;
-          }
-          this.hasPendingServerSave = false;
-          if (!isValidGasWebAppUrl(this.state.settings.gasWebAppUrl)) {
-            this.hasPendingChanges = false;
-          }
-        })
-        .catch(() => {
-          this.hasPendingServerSave = false;
-        });
-    } catch {
-      this.hasPendingServerSave = false;
+  private flushServerSaveQueue(): Promise<void> {
+    if (typeof window === 'undefined') return Promise.resolve();
+    if (this.serverSavePromise) {
+      return this.serverSavePromise;
     }
+
+    this.serverSavePromise = (async () => {
+      this.isServerSaveInFlight = true;
+      this.isSyncingWithGas = true;
+      try {
+        while (this.ackedServerMutationSeq < this.localMutationSeq) {
+          const targetSeq = this.localMutationSeq;
+          try {
+            const res = await fetch('/api/database', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                database: this.buildFullPayload(),
+                syncWithGas: true,
+              }),
+            });
+
+            if (!res.ok) {
+              this.lastAutoSyncStatus = {
+                success: false,
+                message: `Gagal menyimpan ke server (${res.status}). Akan dicoba ulang otomatis setiap 1 detik.`,
+                timestamp: new Date().toISOString(),
+              };
+              break;
+            }
+
+            const json = await res.json();
+            if (!json?.success) {
+              this.lastAutoSyncStatus = {
+                success: false,
+                message: json?.message || 'Penyimpanan gagal. Akan dicoba ulang otomatis.',
+                timestamp: new Date().toISOString(),
+              };
+              break;
+            }
+
+            this.ackedServerMutationSeq = targetSeq;
+            if (json.updatedAt) {
+              this.lastServerUpdatedAt = json.updatedAt;
+            }
+            if (json?.database?.settings?.updatedAt) {
+              this.lastSettingsUpdatedAt = json.database.settings.updatedAt;
+            }
+            if (json?.database?.settings?.lastGasSyncAt) {
+              this.state.settings.lastGasSyncAt = json.database.settings.lastGasSyncAt;
+            }
+
+            this.updateSyncStatusFromMeta(json.syncMeta);
+            if (json.gasSynced) {
+              this.hasPendingChanges = false;
+              this.lastAutoSyncStatus = {
+                success: true,
+                message: 'Tersimpan permanen di server global & Google Spreadsheet',
+                timestamp: json.database?.settings?.lastGasSyncAt || new Date().toISOString(),
+              };
+            } else if (json.pendingGasSync) {
+              this.hasPendingChanges = true;
+            }
+
+            this.syncToLocalStorageOnly();
+            this.notify();
+          } catch (err: any) {
+            this.lastAutoSyncStatus = {
+              success: false,
+              message: err?.message || 'Koneksi terputus. Data aman di lokal & akan otomatis dikirim ulang.',
+              timestamp: new Date().toISOString(),
+            };
+            break;
+          }
+        }
+      } finally {
+        this.isServerSaveInFlight = false;
+        this.isSyncingWithGas = false;
+        this.hasPendingServerSave = this.ackedServerMutationSeq < this.localMutationSeq;
+        this.serverSavePromise = null;
+      }
+    })();
+
+    return this.serverSavePromise;
   }
 
   private async pollServerDatabase(syncWithGas = false) {
     if (typeof window === 'undefined') return;
-    if (this.isPollingServer || this.hasPendingServerSave) return;
+    if (
+      this.isPollingServer ||
+      this.isServerSaveInFlight ||
+      this.localMutationSeq > this.ackedServerMutationSeq
+    ) {
+      return;
+    }
 
     this.isPollingServer = true;
     try {
@@ -422,19 +557,27 @@ export class DbStore {
       if (!res.ok) return;
       const json = await res.json();
       if (!json?.success || !json?.database || typeof json.database !== 'object') return;
-      if (this.hasPendingServerSave) return;
+      if (this.isServerSaveInFlight || this.localMutationSeq > this.ackedServerMutationSeq) return;
 
       const incomingUpdatedAt = safeString(json.database.updatedAt);
       const incomingSettingsUpdatedAt = safeString(json.database.settings?.updatedAt);
       const incomingGasUrl = safeString(json.database.settings?.gasWebAppUrl);
       const currentGasUrl = safeString(this.state.settings.gasWebAppUrl);
+      const incomingWriteVersion =
+        typeof json.syncMeta?.serverWriteVersion === 'number'
+          ? json.syncMeta.serverWriteVersion
+          : this.lastServerWriteVersion;
+
       const hasChange =
         (incomingUpdatedAt && incomingUpdatedAt !== this.lastServerUpdatedAt) ||
         (incomingSettingsUpdatedAt && incomingSettingsUpdatedAt !== this.lastSettingsUpdatedAt) ||
+        incomingWriteVersion !== this.lastServerWriteVersion ||
         incomingGasUrl !== currentGasUrl ||
         (Array.isArray(json.database.users) && json.database.users.length !== this.state.users.length) ||
         (Array.isArray(json.database.orders) && json.database.orders.length !== this.state.orders.length) ||
         (Array.isArray(json.database.patients) && json.database.patients.length !== this.state.patients.length);
+
+      this.updateSyncStatusFromMeta(json.syncMeta);
 
       if (hasChange) {
         this.applyDatabaseSnapshot(json.database);
@@ -458,7 +601,9 @@ export class DbStore {
     this.isAutoSyncActive = active;
     if (active) {
       this.startAutoSyncLoop(1000);
-      if (this.hasPendingChanges) {
+      if (this.localMutationSeq > this.ackedServerMutationSeq) {
+        this.flushServerSaveQueue();
+      } else if (this.hasPendingChanges) {
         this.triggerBackgroundGasSync(true);
       }
     }
@@ -479,72 +624,64 @@ export class DbStore {
     this.autoSyncIntervalTimer = setInterval(() => {
       if (!this.isAutoSyncActive) return;
 
-      if (
-        this.hasPendingChanges &&
-        isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
-        !this.isSyncingWithGas
-      ) {
-        this.triggerBackgroundGasSync(false);
+      // Prioritas #1: Jika ada input lokal yang belum terkonfirmasi server, kirim ulang sekarang!
+      if (this.localMutationSeq > this.ackedServerMutationSeq) {
+        if (!this.isServerSaveInFlight) {
+          this.flushServerSaveQueue();
+        }
+        return;
       }
 
+      // Prioritas #2: Refresh global setiap 1 detik (server menarik dari GAS secara single-flight)
       this.autoRefreshTickCount += 1;
-      const shouldAlsoPullGas =
-        isValidGasWebAppUrl(this.state.settings.gasWebAppUrl) &&
-        !this.hasPendingChanges &&
-        this.autoRefreshTickCount % 15 === 0;
-      this.pollServerDatabase(shouldAlsoPullGas);
+      this.pollServerDatabase(false);
     }, intervalMs);
   }
 
   public triggerBackgroundGasSync(immediate = false) {
     if (typeof window === 'undefined') return;
-    const gasUrl = safeString(this.state.settings.gasWebAppUrl);
-    if (!isValidGasWebAppUrl(gasUrl)) {
-      return;
-    }
-
     if (this.syncDebounceTimer) {
       clearTimeout(this.syncDebounceTimer);
       this.syncDebounceTimer = null;
     }
 
     const runSync = async () => {
-      if (this.isSyncingWithGas) return;
+      if (this.localMutationSeq > this.ackedServerMutationSeq) {
+        await this.flushServerSaveQueue();
+        return;
+      }
+      const gasUrl = safeString(this.state.settings.gasWebAppUrl);
+      if (!isValidGasWebAppUrl(gasUrl) || this.isSyncingWithGas) return;
+
       this.isSyncingWithGas = true;
       try {
-        const payload = {
-          users: this.state.users,
-          patients: this.state.patients,
-          orders: this.state.orders,
-          menus: this.state.menus,
-          rooms: this.state.rooms,
-          dietTypes: this.state.dietTypes,
-          providers: this.state.providers,
-          auditLogs: this.state.auditLogs,
-          settings: this.state.settings,
-        };
-        const response = await fetch('/api/gas', {
+        const res = await fetch('/api/database', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            gasWebAppUrl: gasUrl,
-            action: 'syncAll',
-            payload,
-          }),
+          body: JSON.stringify({ action: 'forceSyncToGas', gasWebAppUrl: gasUrl }),
         });
-
-        if (response.ok) {
-          const nowIso = new Date().toISOString();
+        const json = await res.json();
+        this.updateSyncStatusFromMeta(json.syncMeta);
+        if (json?.success) {
+          const nowIso = json.syncMeta?.lastGasSyncAt || new Date().toISOString();
           this.state.settings.lastGasSyncAt = nowIso;
           this.hasPendingChanges = false;
           this.lastAutoSyncStatus = {
             success: true,
-            message: 'Tersinkronisasi otomatis ke Google Spreadsheet (Users, Patients, Orders, Master Data)',
+            message: 'Tersinkronisasi otomatis ke Google Spreadsheet',
             timestamp: nowIso,
           };
           this.notify();
+        } else {
+          this.hasPendingChanges = true;
+          this.lastAutoSyncStatus = {
+            success: false,
+            message: json?.message || 'Gagal sinkronisasi ke Google Sheets',
+            timestamp: new Date().toISOString(),
+          };
         }
       } catch (err: any) {
+        this.hasPendingChanges = true;
         this.lastAutoSyncStatus = {
           success: false,
           message: err?.message || 'Gagal sinkronisasi background ke Google Sheets',
@@ -597,6 +734,7 @@ export class DbStore {
       const json = await res.json();
       if (json.success && json.database) {
         this.applyDatabaseSnapshot(json.database);
+        this.updateSyncStatusFromMeta(json.syncMeta);
         this.restoreCurrentUserFromStorage();
         this.hasPendingChanges = false;
         this.syncToLocalStorageOnly();
@@ -1199,16 +1337,6 @@ export class DbStore {
         return sch;
       }),
     };
-
-    if (typeof window !== 'undefined') {
-      fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(this.state.settings),
-      }).catch(() => {
-        // ignore
-      });
-    }
   }
 
   // --- CRUD: Menu Makanan & Tarif ---
@@ -1283,17 +1411,6 @@ export class DbStore {
     this.state.settings = { ...this.state.settings, ...newSettings };
     this.logAudit('UPDATE_SETTINGS', 'Pengaturan Aplikasi', 'APP-CONFIG', 'Konfigurasi Puskesmas dan Integrasi Google Apps Script diperbarui');
     this.saveState();
-
-    // Persist globally across all browsers via server API
-    if (typeof window !== 'undefined') {
-      fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(this.state.settings),
-      }).catch(() => {
-        // network / offline fallback
-      });
-    }
   }
 
   // --- Meal Order Management & SOP State Machine ---

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { DEFAULT_GAS_WEB_APP_URL } from '@/lib/initial-data';
 
 // File path for global persistent settings across all browsers
 const SETTINGS_FILE_PATH = path.join(process.cwd(), 'global-settings.json');
@@ -8,6 +9,7 @@ const DB_FILE_PATH = path.join(process.cwd(), 'global-database.json');
 
 function loadStoredSettings() {
   const envGasUrl = (process.env.GAS_WEB_APP_URL || '').trim();
+  const fallbackGasUrl = envGasUrl || DEFAULT_GAS_WEB_APP_URL;
   try {
     if (fs.existsSync(SETTINGS_FILE_PATH)) {
       const data = fs.readFileSync(SETTINGS_FILE_PATH, 'utf-8');
@@ -15,14 +17,15 @@ function loadStoredSettings() {
       if (parsed && typeof parsed === 'object') {
         return {
           ...parsed,
-          gasWebAppUrl: (parsed.gasWebAppUrl || envGasUrl || '').trim(),
+          gasWebAppUrl: (String(parsed.gasWebAppUrl || '').trim() || fallbackGasUrl).trim(),
+          autoSyncGas: parsed.autoSyncGas !== false,
         };
       }
     }
   } catch {
     // fallback
   }
-  return envGasUrl ? { gasWebAppUrl: envGasUrl, autoSyncGas: true } : null;
+  return { gasWebAppUrl: fallbackGasUrl, autoSyncGas: true };
 }
 
 function saveStoredSettings(settings: any) {
@@ -79,9 +82,14 @@ export async function POST(req: NextRequest) {
     }
 
     const current = loadStoredSettings() || {};
+    const nextGasUrl =
+      body.gasWebAppUrl !== undefined
+        ? String(body.gasWebAppUrl || '').trim() || current.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL
+        : current.gasWebAppUrl || DEFAULT_GAS_WEB_APP_URL;
     const updated = {
       ...current,
       ...body,
+      gasWebAppUrl: nextGasUrl,
       updatedAt: new Date().toISOString(),
     };
 
